@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Products\Tables;
 
 use App\Filament\Actions\ProductAIBulkAction;
 use App\Filament\Actions\ProductAutoFillBulkAction;
+use App\Filament\Actions\UnasProductUploadBulkAction;
 use App\Models\Category;
 use App\Models\Product;
 use Filament\Actions\BulkActionGroup;
@@ -22,12 +23,20 @@ class ProductsTable
 
         return $table
             ->columns([
+                TextColumn::make('csv_id')
+                    ->label('CSV ID')
+                    ->searchable()
+                    ->sortable(),
                 TextColumn::make('cikkszam')
                     ->searchable()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('termek_nev')
                     ->searchable(),
+                TextColumn::make('additional_products_count')
+                    ->counts('additionalProducts')
+                    ->label('Kapcsolódó termékek')
+                    ->sortable(),
                 TextColumn::make('statusz')
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -163,6 +172,7 @@ class ProductsTable
             ])
             ->bulkActions([
                 ProductAutoFillBulkAction::make(),  // <-- Отдельная кнопка ВНЕ группы
+                UnasProductUploadBulkAction::make(),
 
                 BulkActionGroup::make([
                     // ProductAIBulkAction::make(),  // <-- Исправлено!

@@ -54,6 +54,12 @@ In order to ensure that the Laravel community is welcoming to all, please review
 
 If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
 
+## UNAS product uploads
+
+Set `UNAS_API_KEY` in the local `.env` file. The optional `UNAS_BASE_URL`, `UNAS_VAT`, and `UNAS_IMAGE_HOSTS` settings are documented in `.env.example`.
+
+In the Products table, select up to 100 products and use **Загрузить в UNAS**. Products are matched by SKU and created or updated. For a selected product's local category, the integration reuses an existing `UNAS ID` when set; otherwise it finds an exact UNAS category by name and parent or creates it, then saves the resulting ID locally. Newly created active categories are visible on the category page and in the menu. Linked products are sent only when their SKU is selected or already exists in UNAS.
+
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).

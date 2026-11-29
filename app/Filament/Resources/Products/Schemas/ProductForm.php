@@ -5,9 +5,10 @@ namespace App\Filament\Resources\Products\Schemas;
 use App\Models\Category;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Schema;
 
 class ProductForm
@@ -20,6 +21,16 @@ class ProductForm
                     ->required(),
                 TextInput::make('termek_nev')
                     ->required(),
+                TextInput::make('csv_id')
+                    ->label('CSV termékazonosító')
+                    ->disabled()
+                    ->dehydrated(false),
+                Textarea::make('additional_products')
+                    ->label('Kapcsolódó termékek CSV ID-i')
+                    ->formatStateUsing(fn (?array $state): string => implode('|', $state ?? []))
+                    ->disabled()
+                    ->dehydrated(false)
+                    ->columnSpanFull(),
                 TextInput::make('statusz'),
                 TextInput::make('netto_ar')
                     ->numeric(),
@@ -48,7 +59,9 @@ class ProductForm
                     ->searchable(),
                 Textarea::make('rovid_leiras')
                     ->columnSpanFull(),
-                Textarea::make('tulajdonsagok')
+                RichEditor::make('tulajdonsagok')
+                    ->label('Tulajdonságok')
+                    ->json(false)
                     ->columnSpanFull(),
                 Textarea::make('kep_link')
                     ->columnSpanFull(),

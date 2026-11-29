@@ -7,6 +7,7 @@ use App\Models\ProductParameter;
 use Filament\Actions\Imports\ImportColumn;
 use Filament\Actions\Imports\Importer;
 use Filament\Actions\Imports\Models\Import;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 
 class ProductImporter extends Importer
@@ -24,6 +25,18 @@ class ProductImporter extends Importer
                 ->label('Termék Név')
                 ->requiredMapping()
                 ->rules(['required', 'max:255']),
+            ImportColumn::make('csv_id')
+                ->label('CSV termékazonosító')
+                ->exampleHeader('product_id')
+                ->integer()
+                ->rules(['nullable', 'integer', 'min:1']),
+            ImportColumn::make('additional_products')
+                ->label('Kapcsolódó termékek CSV ID-i')
+                ->exampleHeader('attached_products')
+                ->array('|')
+                ->castStateUsing(fn (array $state): array => array_map('intval', $state))
+                ->rules(['nullable', 'array'])
+                ->nestedRecursiveRules(['integer', 'min:1']),
             ImportColumn::make('statusz')
                 ->label('Státusz'),
             ImportColumn::make('netto_ar')
@@ -86,8 +99,41 @@ class ProductImporter extends Importer
         ]);
     }
 
+    public function remapData(): void
+    {
+        foreach ([
+            'csv_id' => 'product_id',
+            'additional_products' => 'attached_products',
+        ] as $column => $header) {
+            if (blank($this->columnMap[$column] ?? null) && array_key_exists($header, $this->data)) {
+                $this->columnMap[$column] = $header;
+            }
+        }
+
+        parent::remapData();
+    }
+
     protected function afterSave(): void
     {
+        $additionalProducts = $this->data['additional_products'] ?? null;
+
+        if (filled($additionalProducts)) {
+            $relatedCsvIds = collect($additionalProducts)
+                ->map(fn (int|string $csvId): int => (int) $csvId)
+                ->unique()
+                ->values()
+                ->all();
+
+            DB::transaction(function () use ($relatedCsvIds): void {
+                $relationship = $this->record->additionalProducts();
+                $relationship->detach();
+
+                if ($relatedCsvIds !== []) {
+                    $relationship->attach($relatedCsvIds);
+                }
+            });
+        }
+
         // Обработка всех колонок, начинающихся с "Paraméter:"
         foreach ($this->data as $key => $value) {
             // Проверяем что это колонка параметра и значение не пустое

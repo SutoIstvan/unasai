@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
@@ -13,6 +14,8 @@ class Product extends Model
     use HasFactory;
 
     protected $fillable = [
+        'csv_id',
+        'additional_products',
         'cikkszam',
         'termek_nev',
         'statusz',
@@ -41,6 +44,8 @@ class Product extends Model
     ];
 
     protected $casts = [
+        'csv_id' => 'integer',
+        'additional_products' => 'array',
         'netto_ar' => 'decimal:2',
         'brutto_ar' => 'decimal:2',
         'akcios_netto_ar' => 'decimal:2',
@@ -52,6 +57,18 @@ class Product extends Model
     public function parameters(): HasMany
     {
         return $this->hasMany(ProductParameter::class);
+    }
+
+    public function additionalProducts(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            self::class,
+            'product_additional_products',
+            'product_id',
+            'related_csv_id',
+            'id',
+            'csv_id',
+        );
     }
 
     public function category(): BelongsTo

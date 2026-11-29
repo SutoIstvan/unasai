@@ -39,4 +39,16 @@ return [
         'api_key' => env('OPENAI_API_KEY'),
     ],
 
+    'unas' => [
+        'api_key' => env('UNAS_API_KEY'),
+        'base_url' => env('UNAS_BASE_URL', 'https://api.unas.eu/shop/'),
+        'vat' => env('UNAS_VAT', '27%'),
+        'timeout' => env('UNAS_TIMEOUT', 30),
+        'connect_timeout' => env('UNAS_CONNECT_TIMEOUT', 10),
+        'image_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', env('UNAS_IMAGE_HOSTS', 'florapack.hu')),
+        ))),
+    ],
+
 ];
