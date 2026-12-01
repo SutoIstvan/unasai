@@ -2,6 +2,7 @@
 
 use App\Filament\Imports\ProductImporter;
 use App\Models\Product;
+use App\Models\ProductParameter;
 use Filament\Actions\Imports\Models\Import;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -39,4 +40,57 @@ test('CSV product IDs link imported products even when related rows arrive later
     ]);
 
     expect($source->additionalProducts()->pluck('products.csv_id')->all())->toBe([1647]);
+});
+
+test('CSV product fields are imported as product parameters', function () {
+    $importer = new ProductImporter(new Import(), [
+        'cikkszam' => 'product_number',
+        'termek_nev' => 'name_hu',
+        'unit' => 'unit',
+        'weight' => 'weight',
+        'manufacturer' => 'manufacturer',
+        'shipping_time' => 'shipping_time',
+    ], []);
+
+    $importer([
+        'product_number' => 'PRODUCT-1',
+        'name_hu' => 'Product',
+        'unit' => 'piece',
+        'weight' => '1.5 kg',
+        'manufacturer' => 'Example manufacturer',
+        'shipping_time' => '2-3 days',
+    ]);
+
+    $product = Product::query()->where('cikkszam', 'PRODUCT-1')->firstOrFail();
+
+    expect($product->parameters()
+        ->orderBy('parameter_name')
+        ->get(['parameter_name', 'parameter_type', 'parameter_value'])
+        ->map(fn (ProductParameter $parameter): array => $parameter->only([
+            'parameter_name',
+            'parameter_type',
+            'parameter_value',
+        ]))
+        ->all())->toBe([
+            [
+                'parameter_name' => 'Elérhetőség',
+                'parameter_type' => 'text',
+                'parameter_value' => '2-3 days',
+            ],
+            [
+                'parameter_name' => 'Gyártó',
+                'parameter_type' => 'text',
+                'parameter_value' => 'Example manufacturer',
+            ],
+            [
+                'parameter_name' => 'Rendelési egység',
+                'parameter_type' => 'text',
+                'parameter_value' => 'piece',
+            ],
+            [
+                'parameter_name' => 'Súly',
+                'parameter_type' => 'text',
+                'parameter_value' => '1.5 kg',
+            ],
+        ]);
 });

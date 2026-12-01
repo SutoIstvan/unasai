@@ -73,6 +73,18 @@ class ProductImporter extends Importer
                 ->numeric(),
             ImportColumn::make('egyseg')
                 ->label('Egység'),
+            ImportColumn::make('unit')
+                ->label('Rendelési egység')
+                ->fillRecordUsing(fn () => null),
+            ImportColumn::make('weight')
+                ->label('Súly')
+                ->fillRecordUsing(fn () => null),
+            ImportColumn::make('manufacturer')
+                ->label('Gyártó')
+                ->fillRecordUsing(fn () => null),
+            ImportColumn::make('shipping_time')
+                ->label('Elérhetőség')
+                ->fillRecordUsing(fn () => null),
             ImportColumn::make('sef_url')
                 ->label('SEF URL'),
             ImportColumn::make('kep_alt_title')
@@ -132,6 +144,28 @@ class ProductImporter extends Importer
                     $relationship->attach($relatedCsvIds);
                 }
             });
+        }
+
+        foreach ([
+            'unit' => 'Rendelési egység',
+            'weight' => 'Súly',
+            'manufacturer' => 'Gyártó',
+            'shipping_time' => 'Elérhetőség',
+        ] as $column => $parameterName) {
+            $value = $this->data[$column] ?? null;
+
+            if (filled($value)) {
+                ProductParameter::updateOrCreate(
+                    [
+                        'product_id' => $this->record->id,
+                        'parameter_name' => $parameterName,
+                    ],
+                    [
+                        'parameter_type' => 'text',
+                        'parameter_value' => $value,
+                    ]
+                );
+            }
         }
 
         // Обработка всех колонок, начинающихся с "Paraméter:"

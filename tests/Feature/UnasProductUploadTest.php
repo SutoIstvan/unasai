@@ -3,6 +3,7 @@
 use App\Exceptions\UnasApiException;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductParameter;
 use App\Services\UnasApiClient;
 use App\Services\UnasProductUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -148,6 +149,85 @@ test('updates existing products and prevents zero-price products from becoming b
         ->and($requests[3]->body())->toContain('<Value>3</Value>');
 });
 
+test('uploads product parameters to UNAS', function () {
+    config([
+        'services.unas.api_key' => 'test-api-key',
+        'services.unas.base_url' => 'https://api.unas.eu/shop/',
+        'services.unas.vat' => '27%',
+    ]);
+
+    $category = Category::create([
+        'legacy_id' => 'parameter-category',
+        'name' => 'Parameter category',
+        'unas_id' => '285285',
+    ]);
+    $product = Product::create([
+        'cikkszam' => 'PARAM-1',
+        'termek_nev' => 'Product with parameters',
+        'statusz' => '1',
+        'netto_ar' => 100,
+        'brutto_ar' => 127,
+        'kategoria' => $category->legacy_id,
+    ]);
+
+    foreach ([
+        ['Rendelési egység', 'text', 'db'],
+        ['Súly', 'text', '1.5 kg'],
+        ['Gyártó', 'text', 'Test manufacturer'],
+        ['Elérhetőség', 'text', '2-3 nap'],
+        ['Numeric parameter', 'number', '2'],
+    ] as [$name, $type, $value]) {
+        ProductParameter::create([
+            'product_id' => $product->id,
+            'parameter_name' => $name,
+            'parameter_type' => $type,
+            'parameter_value' => $value,
+        ]);
+    }
+
+    $requests = [];
+    Http::fake(function (Request $request) use (&$requests) {
+        $requests[] = $request;
+
+        if (str_ends_with($request->url(), '/login')) {
+            return Http::response('<Params><Token>test-token</Token></Params>');
+        }
+
+        if (str_ends_with($request->url(), '/getCategory')) {
+            return Http::response(
+                '<Categories><Category><Id>285285</Id><Name>Parameter category</Name><Parent><Id>0</Id></Parent></Category></Categories>'
+            );
+        }
+
+        if (str_ends_with($request->url(), '/getProduct')) {
+            return Http::response('<Products></Products>');
+        }
+
+        if (str_ends_with($request->url(), '/setProduct')) {
+            return Http::response(
+                '<Products><Product><Sku>PARAM-1</Sku><Status>ok</Status></Product></Products>'
+            );
+        }
+
+        return Http::response('', 404);
+    });
+
+    $result = app(UnasProductUploadService::class)->upload(
+        Product::query()->whereKey($product->id)->get(),
+    );
+
+    $xml = $requests[3]->body();
+
+    expect($result['created'])->toBe(1)
+        ->and($result['failed'])->toBe(0)
+        ->and($xml)->toContain('<Params>')
+        ->and($xml)->toContain('<Param><Type>text</Type><Name>Rendelési egység</Name><Value>db</Value></Param>')
+        ->and($xml)->toContain('<Param><Type>text</Type><Name>Súly</Name><Value>1.5 kg</Value></Param>')
+        ->and($xml)->toContain('<Param><Type>text</Type><Name>Gyártó</Name><Value>Test manufacturer</Value></Param>')
+        ->and($xml)->toContain('<Param><Type>text</Type><Name>Elérhetőség</Name><Value>2-3 nap</Value></Param>')
+        ->and($xml)->toContain('<Param><Type>num</Type><Name>Numeric parameter</Name><Value>2</Value></Param>');
+});
+
 test('fails clearly when the UNAS API key is missing', function () {
     config([
         'services.unas.api_key' => null,
@@ -159,6 +239,29 @@ test('fails clearly when the UNAS API key is missing', function () {
         ->toThrow(UnasApiException::class, 'UNAS_API_KEY');
 
     Http::assertNothingSent();
+});
+
+test('includes the UNAS error message when setProduct returns HTTP 400', function () {
+    config([
+        'services.unas.api_key' => 'test-api-key',
+        'services.unas.base_url' => 'https://api.unas.eu/shop/',
+    ]);
+
+    Http::fake(function (Request $request) {
+        if (str_ends_with($request->url(), '/login')) {
+            return Http::response('<Params><Token>test-token</Token></Params>');
+        }
+
+        if (str_ends_with($request->url(), '/setProduct')) {
+            return Http::response(['ErrorMessage' => 'Invalid product data'], 400);
+        }
+
+        return Http::response('', 404);
+    });
+
+    expect(fn () => app(UnasApiClient::class)->setProducts([
+        ['action' => 'add', 'sku' => 'MAIN-4', 'name' => 'Product'],
+    ]))->toThrow(UnasApiException::class, 'HTTP 400: Invalid product data');
 });
 
 test('creates missing UNAS categories and saves their IDs locally before uploading', function () {

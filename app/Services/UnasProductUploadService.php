@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductParameter;
 use Illuminate\Database\Eloquent\Collection;
 use InvalidArgumentException;
 
@@ -44,7 +45,7 @@ class UnasProductUploadService
         }
 
         $products = Product::query()
-            ->with('category')
+            ->with(['category', 'parameters'])
             ->whereKey($selectedProducts->modelKeys())
             ->get();
         $relatedCsvIds = $products
@@ -216,6 +217,25 @@ class UnasProductUploadService
 
         if (filled($product->max_menny)) {
             $payload['maximum_qty'] = (string) $product->max_menny;
+        }
+
+        $parameters = $product->parameters
+            ->filter(fn (ProductParameter $parameter): bool => filled($parameter->parameter_name)
+                && filled($parameter->parameter_value))
+            ->map(fn (ProductParameter $parameter): array => [
+                'type' => match ($parameter->parameter_type) {
+                    'number', 'num' => 'num',
+                    'date' => 'date',
+                    default => 'text',
+                },
+                'name' => $parameter->parameter_name,
+                'value' => (string) $parameter->parameter_value,
+            ])
+            ->values()
+            ->all();
+
+        if ($parameters !== []) {
+            $payload['params'] = $parameters;
         }
 
         $description = [];

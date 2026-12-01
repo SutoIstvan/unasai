@@ -299,6 +299,20 @@ class UnasApiClient
             }
         }
 
+        if (! empty($product['params'])) {
+            $params = $document->createElement('Params');
+            $node->appendChild($params);
+
+            foreach ($product['params'] as $parameter) {
+                $parameterNode = $document->createElement('Param');
+                $params->appendChild($parameterNode);
+                $this->appendText($document, $parameterNode, 'Id', $parameter['id'] ?? null);
+                $this->appendText($document, $parameterNode, 'Type', $parameter['type'] ?? null);
+                $this->appendText($document, $parameterNode, 'Name', $parameter['name'] ?? null);
+                $this->appendText($document, $parameterNode, 'Value', $parameter['value'] ?? null);
+            }
+        }
+
         if (! empty($product['description'])) {
             $description = $document->createElement('Description');
             $node->appendChild($description);
@@ -404,9 +418,10 @@ class UnasApiClient
 
         if (! $response->successful()) {
             $message = $this->tryExtractErrorMessage($response->body())
-                ?? "UNAS {$endpoint} вернул HTTP {$response->status()}.";
+                ?? null;
+            $statusMessage = "UNAS {$endpoint} вернул HTTP {$response->status()}";
 
-            throw new UnasApiException($message);
+            throw new UnasApiException($statusMessage.($message === null ? '.' : ": {$message}"));
         }
 
         return $response->body();
@@ -513,9 +528,46 @@ class UnasApiClient
             libxml_use_internal_errors($previousErrorMode);
         }
 
-        return $response instanceof SimpleXMLElement
-            ? $this->responseErrorMessage($response)
-            : null;
+        if ($response instanceof SimpleXMLElement && ($message = $this->responseErrorMessage($response)) !== null) {
+            return $message;
+        }
+
+        $json = json_decode($body, true);
+
+        if (json_last_error() === JSON_ERROR_NONE && ($message = $this->findJsonErrorMessage($json)) !== null) {
+            return $message;
+        }
+
+        $message = trim(preg_replace('/\s+/u', ' ', strip_tags($body)) ?? '');
+
+        return $message === '' ? null : mb_substr($message, 0, 500);
+    }
+
+    private function findJsonErrorMessage(mixed $value): ?string
+    {
+        if (! is_array($value)) {
+            return is_string($value) && trim($value) !== '' ? trim($value) : null;
+        }
+
+        foreach (['errormessage', 'error_message', 'message', 'error', 'detail', 'title'] as $key) {
+            foreach ($value as $itemKey => $item) {
+                if (strtolower((string) $itemKey) !== $key) {
+                    continue;
+                }
+
+                if (($message = $this->findJsonErrorMessage($item)) !== null) {
+                    return $message;
+                }
+            }
+        }
+
+        foreach ($value as $item) {
+            if (is_array($item) && ($message = $this->findJsonErrorMessage($item)) !== null) {
+                return $message;
+            }
+        }
+
+        return null;
     }
 
     /**
