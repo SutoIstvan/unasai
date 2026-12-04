@@ -63,6 +63,21 @@ return [
             ]) : [],
         ],
 
+        // Старый вебшоп (CodeIgniter) — источник пользователей для переноса в UNAS. Только чтение.
+        'florapack' => [
+            'driver' => 'mysql',
+            'host' => env('FLORAPACK_DB_HOST', '127.0.0.1'),
+            'port' => env('FLORAPACK_DB_PORT', '3306'),
+            'database' => env('FLORAPACK_DB_DATABASE', 'florapack_webshop'),
+            'username' => env('FLORAPACK_DB_USERNAME', 'root'),
+            'password' => env('FLORAPACK_DB_PASSWORD', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => false,
+            'engine' => null,
+        ],
+
         'mariadb' => [
             'driver' => 'mariadb',
             'url' => env('DB_URL'),

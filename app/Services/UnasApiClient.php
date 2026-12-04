@@ -14,6 +14,9 @@ class UnasApiClient
 {
     private ?string $token = null;
 
+    /** @var array<string, true> папки Fájlkezelő, которые точно существуют (create_folder не нужен) */
+    private array $existingStorageFolders = [];
+
     /**
      * @param  array<int, string>  $skus
      * @return array<string, int>
@@ -378,6 +381,340 @@ class UnasApiClient
         return $results;
     }
 
+    /**
+     * Создаёт/обновляет покупателей одним setCustomer.
+     * Каждый покупатель — дерево [ИмяТега => значение|массив], например ['Action' => 'add', 'Email' => ..., 'Contact' => [...]].
+     *
+     * @param  array<int, array<string, mixed>>  $customers
+     * @return array<int, array{email: string, id: ?int, status: string, error: ?string}> в порядке $customers
+     */
+    public function setCustomers(array $customers): array
+    {
+        if ($customers === []) {
+            return [];
+        }
+
+        $xml = $this->buildDocument('Customers', function (DOMDocument $document, DOMElement $root) use ($customers): void {
+            foreach ($customers as $customer) {
+                $node = $document->createElement('Customer');
+                $root->appendChild($node);
+                $this->appendTree($document, $node, $customer);
+            }
+        });
+
+        $response = $this->parseResponse($this->post('setCustomer', $xml, true), 'setCustomer');
+        $this->throwIfResponseHasError($response, 'setCustomer');
+
+        $nodes = [];
+        $byEmail = [];
+        $container = $response->getName() === 'Customers' ? $response : ($response->Customers ?? null);
+
+        foreach ($container instanceof SimpleXMLElement ? ($container->Customer ?? []) : [] as $node) {
+            $nodes[] = $node;
+            $email = mb_strtolower(trim((string) ($node->Email ?? '')));
+
+            if ($email !== '') {
+                $byEmail[$email] = $node;
+            }
+        }
+
+        $results = [];
+
+        foreach (array_values($customers) as $index => $customer) {
+            $email = mb_strtolower(trim((string) ($customer['Email'] ?? '')));
+            // Сопоставляем по email, если UNAS его вернул, иначе по порядку
+            $node = $byEmail[$email] ?? ($byEmail === [] ? ($nodes[$index] ?? null) : null);
+
+            if ($node === null) {
+                $results[$index] = ['email' => $email, 'id' => null, 'status' => 'error', 'error' => 'UNAS не вернул результат для покупателя.'];
+
+                continue;
+            }
+
+            $status = strtolower(trim((string) ($node->Status ?? '')));
+            $id = filter_var((string) ($node->Id ?? ''), FILTER_VALIDATE_INT);
+
+            $results[$index] = [
+                'email' => $email,
+                'id' => $id === false || $id < 1 ? null : $id,
+                'status' => $status === 'ok' ? 'ok' : 'error',
+                'error' => $status === 'ok' ? null : ($this->itemErrorMessage($node) ?? 'Неизвестная ошибка UNAS.'),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Создаёт заказы одним setOrder. Результаты сопоставляются по порядку (у нового заказа ещё нет Key).
+     *
+     * @param  array<int, array<string, mixed>>  $orders  деревья XML-тегов, см. appendTree()
+     * @return array<int, array{key: ?string, status: string, error: ?string}> в порядке $orders
+     */
+    public function setOrders(array $orders): array
+    {
+        if ($orders === []) {
+            return [];
+        }
+
+        $xml = $this->buildDocument('Orders', function (DOMDocument $document, DOMElement $root) use ($orders): void {
+            foreach ($orders as $order) {
+                $node = $document->createElement('Order');
+                $root->appendChild($node);
+                $this->appendTree($document, $node, $order);
+            }
+        });
+
+        $timeout = (int) config('services.unas.storage_timeout', 600);
+        $response = $this->parseResponse($this->post('setOrder', $xml, true, $timeout), 'setOrder');
+        $this->throwIfResponseHasError($response, 'setOrder');
+
+        $container = $response->getName() === 'Orders' ? $response : ($response->Orders ?? null);
+        $nodes = [];
+
+        foreach ($container instanceof SimpleXMLElement ? ($container->Order ?? []) : [] as $node) {
+            $nodes[] = $node;
+        }
+
+        $results = [];
+
+        foreach (array_keys(array_values($orders)) as $index) {
+            $node = $nodes[$index] ?? null;
+
+            if ($node === null) {
+                $results[$index] = ['key' => null, 'status' => 'error', 'error' => 'UNAS не вернул результат для заказа.'];
+
+                continue;
+            }
+
+            $status = strtolower(trim((string) ($node->Status ?? '')));
+            $key = trim((string) ($node->Key ?? ''));
+
+            $results[$index] = [
+                'key' => $key === '' ? null : $key,
+                'status' => $status === 'ok' ? 'ok' : 'error',
+                'error' => $status === 'ok' ? null : ($this->itemErrorMessage($node) ?? 'Неизвестная ошибка UNAS.'),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * setCategory для нескольких категорий (деревья XML-тегов). Результаты — в порядке $categories.
+     *
+     * @param  array<int, array<string, mixed>>  $categories
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setCategoriesTree(array $categories): array
+    {
+        return $this->setTree('setCategory', 'Categories', 'Category', $categories);
+    }
+
+    /**
+     * Все параметры товаров магазина: имя => ID.
+     *
+     * @return array<string, int>
+     */
+    public function listProductParameters(): array
+    {
+        $xml = $this->buildDocument('Params', fn () => null);
+        $response = $this->parseResponse($this->post('getProductParameter', $xml, true), 'getProductParameter');
+        $this->throwIfResponseHasError($response, 'getProductParameter');
+        $parameters = [];
+
+        foreach ($response->ProductParameter ?? [] as $parameter) {
+            $name = trim((string) ($parameter->Name ?? ''));
+            $id = filter_var((string) ($parameter->Id ?? ''), FILTER_VALIDATE_INT);
+
+            if ($name !== '' && $id !== false && $id > 0) {
+                $parameters[$name] ??= $id;
+            }
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * setProductParameter (определения параметров). Результаты — в порядке $parameters.
+     *
+     * @param  array<int, array<string, mixed>>  $parameters
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setProductParametersTree(array $parameters): array
+    {
+        return $this->setTree('setProductParameter', 'ProductParameters', 'ProductParameter', $parameters);
+    }
+
+    /**
+     * Все стикеры магазина: имя => ID (имя стикера в UNAS уникально).
+     *
+     * @return array<string, int>
+     */
+    public function listStickers(): array
+    {
+        $xml = $this->buildDocument('Params', fn () => null);
+        $response = $this->parseResponse($this->post('getSticker', $xml, true), 'getSticker');
+        $this->throwIfResponseHasError($response, 'getSticker');
+        $stickers = [];
+
+        foreach ($response->Sticker ?? [] as $sticker) {
+            $name = trim((string) ($sticker->Name ?? ''));
+            $id = filter_var((string) ($sticker->Id ?? ''), FILTER_VALIDATE_INT);
+
+            if ($name !== '' && $id !== false && $id > 0) {
+                $stickers[$name] = $id;
+            }
+        }
+
+        return $stickers;
+    }
+
+    /**
+     * setSticker (matricák). Результаты — в порядке $stickers.
+     *
+     * @param  array<int, array<string, mixed>>  $stickers
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setStickersTree(array $stickers): array
+    {
+        return $this->setTree('setSticker', 'Stickers', 'Sticker', $stickers);
+    }
+
+    /**
+     * setProduct для нескольких товаров (деревья XML-тегов). Результаты — в порядке $products
+     * (сопоставление по Sku, если UNAS его вернул).
+     *
+     * @param  array<int, array<string, mixed>>  $products
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setProductsTree(array $products): array
+    {
+        $timeout = (int) config('services.unas.storage_timeout', 600);
+
+        return $this->setTree('setProduct', 'Products', 'Product', $products, $timeout, 'Sku');
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    private function setTree(string $endpoint, string $rootName, string $itemName, array $items, ?int $timeout = null, ?string $matchBy = null): array
+    {
+        if ($items === []) {
+            return [];
+        }
+
+        $items = array_values($items);
+        $xml = $this->buildDocument($rootName, function (DOMDocument $document, DOMElement $root) use ($items, $itemName): void {
+            foreach ($items as $item) {
+                $node = $document->createElement($itemName);
+                $root->appendChild($node);
+                $this->appendTree($document, $node, $item);
+            }
+        });
+
+        $response = $this->parseResponse($this->post($endpoint, $xml, true, $timeout), $endpoint);
+        $this->throwIfResponseHasError($response, $endpoint);
+
+        $container = $response->getName() === $rootName ? $response : ($response->{$rootName} ?? null);
+        $found = $container instanceof SimpleXMLElement && isset($container->{$itemName}) ? $container->{$itemName} : null;
+        // Корень ответа не всегда совпадает с запросом (в документации setSticker отвечает <ProductParameters>) —
+        // тогда берём дочерние элементы корня по порядку
+        $found ??= $response->children();
+        $nodes = [];
+        $byKey = [];
+
+        foreach ($found as $node) {
+            $nodes[] = $node;
+
+            if ($matchBy !== null && ($key = trim((string) ($node->{$matchBy} ?? ''))) !== '') {
+                $byKey[$key] = $node;
+            }
+        }
+
+        $results = [];
+
+        foreach ($items as $index => $item) {
+            $key = $matchBy !== null ? trim((string) ($item[$matchBy] ?? '')) : '';
+            $node = $byKey[$key] ?? ($byKey === [] ? ($nodes[$index] ?? null) : null);
+
+            if ($node === null) {
+                $results[$index] = ['id' => null, 'status' => 'error', 'error' => 'UNAS не вернул результат.'];
+
+                continue;
+            }
+
+            $status = strtolower(trim((string) ($node->Status ?? '')));
+            $id = filter_var((string) ($node->Id ?? ''), FILTER_VALIDATE_INT);
+
+            $results[$index] = [
+                'id' => $id === false || $id < 1 ? null : $id,
+                'status' => $status === 'ok' ? 'ok' : 'error',
+                'error' => $status === 'ok' ? null : ($this->itemErrorMessage($node) ?? 'Неизвестная ошибка UNAS.'),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Рекурсивно добавляет [Тег => значение]; список (array_is_list) повторяет тег для каждого элемента.
+     *
+     * @param  array<string, mixed>  $tree
+     */
+    private function appendTree(DOMDocument $document, DOMElement $parent, array $tree): void
+    {
+        foreach ($tree as $name => $value) {
+            if ($this->isEmptyTree($value)) {
+                continue;
+            }
+
+            if (! is_array($value)) {
+                $this->appendText($document, $parent, $name, is_bool($value) ? ($value ? 'yes' : 'no') : $value);
+
+                continue;
+            }
+
+            foreach (array_is_list($value) ? $value : [$value] as $item) {
+                if ($this->isEmptyTree($item)) {
+                    continue;
+                }
+
+                // Список скаляров: <Tag>a</Tag><Tag>b</Tag>
+                if (! is_array($item)) {
+                    $this->appendText($document, $parent, $name, $item);
+
+                    continue;
+                }
+
+                $element = $document->createElement($name);
+                $parent->appendChild($element);
+                $this->appendTree($document, $element, $item);
+            }
+        }
+    }
+
+    /** null, [] или массив, в котором все значения пустые (например, Addresses без адресов). */
+    private function isEmptyTree(mixed $value): bool
+    {
+        if ($value === null || $value === []) {
+            return true;
+        }
+
+        if (! is_array($value)) {
+            return false;
+        }
+
+        foreach ($value as $item) {
+            if (! $this->isEmptyTree($item)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function appendProduct(DOMDocument $document, DOMElement $root, array $product): void
     {
         $node = $document->createElement('Product');
@@ -483,7 +820,8 @@ class UnasApiClient
             $node->appendChild($additionalProducts);
 
             foreach ($product['additional_products'] as $relatedProduct) {
-                $relatedNode = $document->createElement('Product');
+                // Именно AdditionalProduct: с <Product> UNAS отвечает ok, но связь не сохраняет
+                $relatedNode = $document->createElement('AdditionalProduct');
                 $additionalProducts->appendChild($relatedNode);
                 $this->appendText($document, $relatedNode, 'Id', $relatedProduct['id'] ?? null);
                 $this->appendText($document, $relatedNode, 'Sku', $relatedProduct['sku']);
@@ -571,8 +909,33 @@ class UnasApiClient
         }
 
         $folder = trim($folder, '/');
-        $createFolder = $folder !== '';
 
+        // Если папка уже есть, UNAS отвечает HTTP 400 "Folder already exists!" и не обрабатывает остальные элементы
+        // запроса — тогда повторяем без create_folder
+        try {
+            $results = $this->sendStorageFiles($folder, $files, $folder !== '' && ! isset($this->existingStorageFolders[$folder]));
+        } catch (UnasApiException $exception) {
+            if (! str_contains($exception->getMessage(), 'already exists')) {
+                throw $exception;
+            }
+
+            $this->existingStorageFolders[$folder] = true;
+            $results = $this->sendStorageFiles($folder, $files, false);
+        }
+
+        if ($folder !== '') {
+            $this->existingStorageFolders[$folder] = true;
+        }
+
+        return $results;
+    }
+
+    /**
+     * @param  array<int, array{name: string, url: string}>  $files
+     * @return array<int, array{status: string, error: ?string}>
+     */
+    private function sendStorageFiles(string $folder, array $files, bool $createFolder): array
+    {
         $xml = $this->buildDocument('StorageItems', function (DOMDocument $document, DOMElement $root) use ($folder, $files, $createFolder): void {
             if ($createFolder) {
                 $item = $document->createElement('StorageItem');
@@ -819,12 +1182,16 @@ class UnasApiClient
         if ($response instanceof SimpleXMLElement) {
             $itemMessages = [];
 
-            foreach ([$this->productNodes($response), $this->categoryNodes($response)] as $items) {
+            $customers = $response->getName() === 'Customers' ? ($response->Customer ?? []) : [];
+            // <StorageItems><StorageItem><Action>upload_file</Action><Error>You have reached your storage limit!…</Error>
+            $storageItems = $response->getName() === 'StorageItems' ? ($response->StorageItem ?? []) : [];
+
+            foreach ([$this->productNodes($response), $this->categoryNodes($response), $customers, $storageItems] as $items) {
                 foreach ($items as $item) {
                     $itemMessage = $this->itemErrorMessage($item);
 
                     if ($itemMessage !== null) {
-                        $key = trim((string) ($item->Sku ?? $item->Id ?? $item->Name ?? ''));
+                        $key = trim((string) ($item->Sku ?? $item->Email ?? $item->Id ?? $item->Name ?? $item->Action ?? ''));
                         $itemMessages[] = $key === '' ? $itemMessage : "{$key}: {$itemMessage}";
                     }
                 }

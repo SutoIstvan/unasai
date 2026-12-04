@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__unas__get_page",
+      "Bash(/c/Users/Suto/.config/herd/bin/php84/php.exe vendor/bin/pest tests/Feature/LegacyLinksTest.php)",
+      "Bash(/c/Users/Suto/.config/herd/bin/php84/php.exe vendor/bin/pint app/Models/LegacyLink.php app/Models/LegacyLinkUsage.php app/Services/LegacyLinkRewriter.php app/Services/LegacyLinkScanService.php app/Services/LegacyProductUploadService.php app/Services/LegacyCategoryUploadService.php app/Services/LegacyCatalogImportService.php app/Support/LegacyWebshop.php app/Jobs/UploadLegacyProductsToUnas.php app/Filament/Resources/LegacyCatalog/LegacyLinkResource.php app/Filament/Resources/LegacyCatalog/Pages/ListLegacyLinks.php database/migrations/2026_12_06_000000_create_legacy_links_tables.php tests/Feature/LegacyLinksTest.php)",
+      "Bash(/c/Users/Suto/.config/herd/bin/php84/php.exe vendor/bin/pest)",
+      "Bash(/c/Users/Suto/.config/herd/bin/php84/php.exe vendor/bin/pest tests/Feature/CategoryImportTest.php)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\Suto\\AppData\\Local\\Temp\\linkscan"
+    ]
+  }
+}

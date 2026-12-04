@@ -85,7 +85,7 @@ test('uploads selected products with mapped category and linked UNAS product ID'
         ->and($requests[3]->body())->toContain('<Action>add</Action>')
         ->and($requests[3]->body())->toContain('<Category><Type>base</Type><Id>285285</Id></Category>')
         ->and($requests[3]->body())->toContain('<Net>100</Net><Gross>127</Gross>')
-        ->and($requests[3]->body())->toContain('<AdditionalProducts><Product><Id>77</Id><Sku>RELATED-1</Sku><Name>Related product</Name></Product></AdditionalProducts>');
+        ->and($requests[3]->body())->toContain('<AdditionalProducts><AdditionalProduct><Id>77</Id><Sku>RELATED-1</Sku><Name>Related product</Name></AdditionalProduct></AdditionalProducts>');
 });
 
 test('updates existing products and prevents zero-price products from becoming buyable', function () {

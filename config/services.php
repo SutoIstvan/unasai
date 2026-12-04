@@ -48,7 +48,16 @@ return [
         'storage_timeout' => env('UNAS_STORAGE_TIMEOUT', 600),
         'storage_folder' => env('UNAS_STORAGE_FOLDER', 'csatolmanyok'),
         'storage_batch_size' => env('UNAS_STORAGE_BATCH_SIZE', 20),
+        // Файлы из описаний старого сайта больше этого размера (МБ) не загружаются в хранилище UNAS
+        'legacy_file_max_mb' => env('UNAS_LEGACY_FILE_MAX_MB', 20),
         'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 100),
+        'customer_batch_size' => env('UNAS_CUSTOMER_BATCH_SIZE', 100),
+        'order_batch_size' => env('UNAS_ORDER_BATCH_SIZE', 50),
+        // Картинки товаров MySQL-каталога: encoded — скачиваем и шлём base64 (появляются сразу),
+        // url — UNAS сам скачивает по ссылке по своему расписанию (с задержкой)
+        'product_image_import' => env('UNAS_PRODUCT_IMAGE_IMPORT', 'encoded'),
+        // Максимальный размер одного setProduct с картинками в base64 (МБ)
+        'product_request_max_mb' => env('UNAS_PRODUCT_REQUEST_MAX_MB', 20),
         // Вызовов в час (скользящее окно), с запасом от лимитов UNAS PREMIUM.
         // ":multi" — запрос сразу нескольких записей. По документации 30/час, но на практике UNAS банил уже после ~4 вызовов
         // в час (вероятно, считает и другие запросы с этого IP), поэтому держим большой запас.
@@ -63,6 +72,12 @@ return [
             'getCategory' => 900,
             'getCategory:multi' => (int) env('UNAS_RATE_MULTI', 10),
             'setCategory' => 900,
+            'setCustomer' => 900,
+            'setOrder' => 900,
+            'setSticker' => 100,
+            'getSticker' => 100,
+            'getProductParameter' => 100,
+            'setProductParameter' => 100,
             'getStorage' => (int) env('UNAS_RATE_MULTI', 10),
             'setStorage' => (int) env('UNAS_RATE_MULTI', 10),
         ],
