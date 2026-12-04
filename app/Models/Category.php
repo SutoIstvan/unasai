@@ -19,6 +19,7 @@ class Category extends Model
         'legacy_lft',
         'legacy_rgt',
         'unas_id',
+        'image_url',
     ];
 
     protected $casts = [
@@ -70,8 +71,7 @@ class Category extends Model
         string $separator = '|',
         ?array $categoriesById = null,
         bool $omitCategoriesRoot = false,
-    ): string
-    {
+    ): string {
         $names = [$this->name];
         $parent = $categoriesById === null
             ? $this->parent

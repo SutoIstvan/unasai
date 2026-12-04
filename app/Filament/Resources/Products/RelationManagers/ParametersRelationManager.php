@@ -8,8 +8,8 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
@@ -18,11 +18,11 @@ use Filament\Tables\Table;
 class ParametersRelationManager extends RelationManager
 {
     protected static string $relationship = 'parameters';
-    
+
     protected static ?string $title = 'Termék paraméterek';
-    
+
     protected static ?string $modelLabel = 'paraméter';
-    
+
     protected static ?string $pluralModelLabel = 'paraméterek';
 
     public function form(Schema $schema): Schema

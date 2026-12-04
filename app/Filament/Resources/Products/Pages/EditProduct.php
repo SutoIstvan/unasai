@@ -18,11 +18,12 @@ class EditProduct extends EditRecord
             Actions\DeleteAction::make(),
         ];
     }
-    
+
     // Очищаем историю чата при открытии страницы
     protected function mutateFormDataBeforeFill(array $data): array
     {
         session()->forget('ai_chat_history');
+
         return $data;
     }
 }

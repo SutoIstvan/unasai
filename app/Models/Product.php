@@ -33,6 +33,7 @@ class Product extends Model
         'min_menny',
         'max_menny',
         'egyseg',
+        'keszlet',
         'sef_url',
         'kep_alt_title',
         'kep_filenev',
@@ -41,6 +42,21 @@ class Product extends Model
         'seo_description',
         'seo_keywords',
         'seo_robots',
+        'unas_status',
+        'unas_error',
+        'unas_uploaded_at',
+    ];
+
+    public const UNAS_QUEUED = 'queued';
+
+    public const UNAS_UPLOADED = 'uploaded';
+
+    public const UNAS_ERROR = 'error';
+
+    public const UNAS_STATUS_LABELS = [
+        self::UNAS_QUEUED => 'Sorban áll',
+        self::UNAS_UPLOADED => 'Feltöltve',
+        self::UNAS_ERROR => 'Hiba',
     ];
 
     protected $casts = [
@@ -50,8 +66,10 @@ class Product extends Model
         'brutto_ar' => 'decimal:2',
         'akcios_netto_ar' => 'decimal:2',
         'akcios_brutto_ar' => 'decimal:2',
+        'keszlet' => 'decimal:3',
         'akcio_kezdet' => 'date',
         'akcio_lejarat' => 'date',
+        'unas_uploaded_at' => 'datetime',
     ];
 
     public function parameters(): HasMany
@@ -113,7 +131,7 @@ class Product extends Model
 
         // Если слаг пустой, используем базовое значение
         if (empty($slug)) {
-            $slug = 'product-' . $this->id;
+            $slug = 'product-'.$this->id;
         }
 
         // Делаем слаг уникальным
@@ -122,18 +140,17 @@ class Product extends Model
 
         // Проверяем, существует ли уже такой sef_url (исключая текущую запись)
         while (static::where('sef_url', $slug)
-               ->where('id', '!=', $this->id ?? 0)
-               ->exists()) {
-            $slug = $originalSlug . '-' . $counter;
+            ->where('id', '!=', $this->id ?? 0)
+            ->exists()) {
+            $slug = $originalSlug.'-'.$counter;
             $counter++;
 
             // Ограничиваем длину для базы данных
             if (strlen($slug) > 255) {
-                $slug = substr($originalSlug, 0, 240) . '-' . $counter;
+                $slug = substr($originalSlug, 0, 240).'-'.$counter;
             }
         }
 
         return $slug;
     }
-
 }

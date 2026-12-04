@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Categories;
 
+use App\Filament\Actions\UnasCategoryUploadBulkAction;
 use App\Filament\Resources\Categories\Pages\CreateCategory;
 use App\Filament\Resources\Categories\Pages\EditCategory;
 use App\Filament\Resources\Categories\Pages\ListCategories;
@@ -65,6 +66,11 @@ class CategoryResource extends Resource
             TextInput::make('unas_id')
                 ->label('UNAS ID')
                 ->maxLength(255),
+            TextInput::make('image_url')
+                ->label('URL изображения')
+                ->url()
+                ->maxLength(2048)
+                ->columnSpanFull(),
         ]);
     }
 
@@ -132,6 +138,7 @@ class CategoryResource extends Resource
             ])
             ->toolbarActions([
                 \Filament\Actions\BulkActionGroup::make([
+                    UnasCategoryUploadBulkAction::make(),
                     \Filament\Actions\DeleteBulkAction::make(),
                 ]),
             ]);

@@ -2,14 +2,14 @@
 
 namespace App\Filament\Resources\Products\Pages;
 
+use App\Filament\Actions\UnasProductUploadBulkAction;
 use App\Filament\Exports\ProductExporter;
+use App\Filament\Imports\ProductImporter;
 use App\Filament\Resources\Products\ProductResource;
 use Filament\Actions\CreateAction;
 use Filament\Actions\ExportAction;
-use Filament\Resources\Pages\ListRecords;
-use App\Filament\Imports\ProductImporter;
 use Filament\Actions\ImportAction;
-use Filament\Support\Colors\Color;
+use Filament\Resources\Pages\ListRecords;
 
 class ListProducts extends ListRecords
 {
@@ -18,6 +18,7 @@ class ListProducts extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            UnasProductUploadBulkAction::makeAll(),
             CreateAction::make()
                 ->label('Új termék létrehozása')
                 ->color('gray')

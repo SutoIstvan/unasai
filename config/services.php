@@ -45,6 +45,27 @@ return [
         'vat' => env('UNAS_VAT', '27%'),
         'timeout' => env('UNAS_TIMEOUT', 30),
         'connect_timeout' => env('UNAS_CONNECT_TIMEOUT', 10),
+        'storage_timeout' => env('UNAS_STORAGE_TIMEOUT', 600),
+        'storage_folder' => env('UNAS_STORAGE_FOLDER', 'csatolmanyok'),
+        'storage_batch_size' => env('UNAS_STORAGE_BATCH_SIZE', 20),
+        'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 100),
+        // Вызовов в час (скользящее окно), с запасом от лимитов UNAS PREMIUM.
+        // ":multi" — запрос сразу нескольких записей. По документации 30/час, но на практике UNAS банил уже после ~4 вызовов
+        // в час (вероятно, считает и другие запросы с этого IP), поэтому держим большой запас.
+        // Для VIP можно поднять global и одиночные лимиты.
+        'rate_limits' => [
+            'global' => (int) env('UNAS_RATE_GLOBAL', 1800),
+            'login' => 50,
+            'getProduct' => 900,
+            'getProduct:multi' => (int) env('UNAS_RATE_MULTI', 10),
+            'setProduct' => 900,
+            'setStock' => 900,
+            'getCategory' => 900,
+            'getCategory:multi' => (int) env('UNAS_RATE_MULTI', 10),
+            'setCategory' => 900,
+            'getStorage' => (int) env('UNAS_RATE_MULTI', 10),
+            'setStorage' => (int) env('UNAS_RATE_MULTI', 10),
+        ],
         'image_hosts' => array_values(array_filter(array_map(
             'trim',
             explode(',', env('UNAS_IMAGE_HOSTS', 'florapack.hu')),

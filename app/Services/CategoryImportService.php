@@ -20,6 +20,7 @@ class CategoryImportService
         'legacy_lft' => ['legacy_lft', 'lft'],
         'legacy_rgt' => ['legacy_rgt', 'rgt'],
         'unas_id' => ['unas_id', 'unasid'],
+        'image_url' => ['image_url', 'imageurl', 'image_link'],
     ];
 
     public function previewCsv(string $path): array
@@ -221,10 +222,11 @@ class CategoryImportService
         foreach (['discount'] as $field) {
             if (! isset($row[$field]) || trim($row[$field]) === '') {
                 unset($row[$field]);
+
                 continue;
             }
 
-            $numberValue = str_replace([" ", "\u{00A0}"], '', trim($row[$field]));
+            $numberValue = str_replace([' ', "\u{00A0}"], '', trim($row[$field]));
             if (str_contains($numberValue, ',') && ! str_contains($numberValue, '.')) {
                 $numberValue = str_replace(',', '.', $numberValue);
             }
@@ -236,7 +238,7 @@ class CategoryImportService
             }
         }
 
-        foreach (['type', 'legacy_lft', 'legacy_rgt', 'unas_id'] as $field) {
+        foreach (['type', 'legacy_lft', 'legacy_rgt', 'unas_id', 'image_url'] as $field) {
             if (isset($row[$field]) && trim($row[$field]) === '') {
                 unset($row[$field]);
             }
@@ -277,10 +279,10 @@ class CategoryImportService
                 if ($row['name'] !== '') {
                     $data['name'] = $row['name'];
                 } elseif (! $category->exists) {
-                    $data['name'] = 'Категория ' . $row['legacy_id'];
+                    $data['name'] = 'Категория '.$row['legacy_id'];
                 }
 
-                foreach (['active', 'type', 'discount', 'legacy_lft', 'legacy_rgt', 'unas_id'] as $field) {
+                foreach (['active', 'type', 'discount', 'legacy_lft', 'legacy_rgt', 'unas_id', 'image_url'] as $field) {
                     if (array_key_exists($field, $row)) {
                         $data[$field] = $row[$field];
                     }

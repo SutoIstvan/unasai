@@ -2,6 +2,7 @@
 
 namespace App\Filament\Imports;
 
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductParameter;
 use Filament\Actions\Imports\ImportColumn;
@@ -34,7 +35,11 @@ class ProductImporter extends Importer
                 ->label('Kapcsolódó termékek CSV ID-i')
                 ->exampleHeader('attached_products')
                 ->array('|')
-                ->castStateUsing(fn (array $state): array => array_map('intval', $state))
+                // В CSV из UNAS список часто начинается с "0" ("0|26|68") — это пустое значение, отбрасываем
+                ->castStateUsing(fn (array $state): array => array_values(array_filter(
+                    array_map('intval', $state),
+                    fn (int $csvId): bool => $csvId > 0,
+                )))
                 ->rules(['nullable', 'array'])
                 ->nestedRecursiveRules(['integer', 'min:1']),
             ImportColumn::make('statusz')
@@ -73,6 +78,11 @@ class ProductImporter extends Importer
                 ->numeric(),
             ImportColumn::make('egyseg')
                 ->label('Egység'),
+            ImportColumn::make('keszlet')
+                ->label('Készlet')
+                ->guess(['stock'])
+                ->numeric()
+                ->rules(['nullable', 'numeric', 'min:0']),
             ImportColumn::make('unit')
                 ->label('Rendelési egység')
                 ->fillRecordUsing(fn () => null),
@@ -84,6 +94,10 @@ class ProductImporter extends Importer
                 ->fillRecordUsing(fn () => null),
             ImportColumn::make('shipping_time')
                 ->label('Elérhetőség')
+                ->fillRecordUsing(fn () => null),
+            ImportColumn::make('youtube_link')
+                ->label('YouTube videó')
+                ->guess(['youtube_link_hu', 'youtube'])
                 ->fillRecordUsing(fn () => null),
             ImportColumn::make('sef_url')
                 ->label('SEF URL'),
@@ -116,6 +130,8 @@ class ProductImporter extends Importer
         foreach ([
             'csv_id' => 'product_id',
             'additional_products' => 'attached_products',
+            'youtube_link' => 'youtube_link_hu',
+            'keszlet' => 'stock',
         ] as $column => $header) {
             if (blank($this->columnMap[$column] ?? null) && array_key_exists($header, $this->data)) {
                 $this->columnMap[$column] = $header;
@@ -123,6 +139,164 @@ class ProductImporter extends Importer
         }
 
         parent::remapData();
+
+        // В florapack-CSV колонка "kategoria" часто содержит родительскую категорию,
+        // а правильная (самая конкретная) лежит в "product_categories" (например "180|240").
+        if (filled($this->data['product_categories'] ?? null)) {
+            $this->data['kategoria'] = static::resolveProductCategory((string) $this->data['product_categories']);
+        }
+
+        // Главная картинка задана в "product_default_image" (только имя файла) и не всегда стоит первой в kep_link.
+        // Загрузка в UNAS берёт первую картинку как base, поэтому ставим главную на первое место (вместе с её ALT).
+        if (filled($this->data['product_default_image'] ?? null) && filled($this->data['kep_link'] ?? null)) {
+            [$this->data['kep_link'], $this->data['kep_alt_title']] = static::moveDefaultImageFirst(
+                (string) $this->data['kep_link'],
+                $this->data['kep_alt_title'] ?? null,
+                (string) $this->data['product_default_image'],
+            );
+        }
+    }
+
+    /**
+     * Переставляет картинку с именем файла $defaultImage на первое место в списке "url|url|...".
+     * ALT-тексты переставляются так же, если их количество совпадает с количеством картинок.
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    public static function moveDefaultImageFirst(string $links, ?string $alts, string $defaultImage): array
+    {
+        $urls = explode('|', $links);
+        $defaultImage = strtolower(trim($defaultImage));
+
+        $position = null;
+
+        foreach ($urls as $index => $url) {
+            if (strtolower(basename((string) parse_url(trim($url), PHP_URL_PATH))) === $defaultImage) {
+                $position = $index;
+
+                break;
+            }
+        }
+
+        if ($position === null || $position === 0) {
+            return [$links, $alts];
+        }
+
+        $moveFirst = static function (array $items) use ($position): array {
+            $item = $items[$position];
+            unset($items[$position]);
+
+            return [$item, ...array_values($items)];
+        };
+
+        $altList = $alts === null ? null : explode('|', $alts);
+
+        if ($altList !== null && count($altList) === count($urls)) {
+            $alts = implode('|', $moveFirst($altList));
+        }
+
+        return [implode('|', $moveFirst($urls)), $alts];
+    }
+
+    /**
+     * Из списка legacy ID категорий ("180|240") выбирает самую глубокую по дереву категорий.
+     * При равной глубине (или неизвестных категориях) берётся последняя в списке.
+     */
+    public static function resolveProductCategory(string $value): ?string
+    {
+        $ids = collect(explode('|', $value))
+            ->map(fn (string $id): string => trim($id))
+            ->filter(fn (string $id): bool => $id !== '')
+            ->unique()
+            ->values();
+
+        if ($ids->count() <= 1) {
+            return $ids->first();
+        }
+
+        $categories = Category::query()->whereIn('legacy_id', $ids->all())->get()->keyBy('legacy_id');
+
+        $best = null;
+        $bestDepth = -1;
+
+        foreach ($ids as $id) {
+            $category = $categories->get($id);
+            $depth = 0;
+
+            if ($category !== null) {
+                $parentId = $category->parent_id;
+
+                while ($parentId !== null && $depth < 50) {
+                    $depth++;
+                    $parentId = Category::query()->whereKey($parentId)->value('parent_id');
+                }
+            }
+
+            if ($depth >= $bestDepth) {
+                $best = $id;
+                $bestDepth = $depth;
+            }
+        }
+
+        return $best;
+    }
+
+    protected function beforeSave(): void
+    {
+        // Варианты товара (850549TR-1, -2, ...) в CSV имеют тот же product_id, что и основной товар.
+        // csv_id уникален, поэтому вариант сохраняем без csv_id, если он уже занят другим товаром.
+        if (filled($this->record->csv_id)) {
+            $taken = Product::query()
+                ->where('csv_id', $this->record->csv_id)
+                ->when($this->record->exists, fn ($query) => $query->whereKeyNot($this->record->getKey()))
+                ->exists();
+
+            if ($taken) {
+                $this->record->csv_id = null;
+            }
+        }
+
+        $videoId = static::extractYoutubeVideoId($this->data['youtube_link'] ?? null);
+
+        if ($videoId === null) {
+            return;
+        }
+
+        $description = rtrim((string) $this->record->tulajdonsagok);
+
+        // Не дублируем видео, если оно уже есть в описании (например, при повторном импорте без описания)
+        if (str_contains($description, $videoId)) {
+            return;
+        }
+
+        $embed = '<p><iframe width="560" height="315" src="https://www.youtube.com/embed/'.$videoId.'" '
+            .'title="YouTube video" frameborder="0" '
+            .'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" '
+            .'allowfullscreen></iframe></p>';
+
+        $this->record->tulajdonsagok = $description === '' ? $embed : $description."\n".$embed;
+    }
+
+    /**
+     * В CSV из UNAS обычно лежит только ID видео (иногда с "?si=..."), но поддерживаем и полные ссылки.
+     */
+    public static function extractYoutubeVideoId(mixed $value): ?string
+    {
+        $value = trim((string) $value);
+
+        if ($value === '') {
+            return null;
+        }
+
+        if (preg_match('~(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/))([A-Za-z0-9_-]{11})~', $value, $matches)) {
+            return $matches[1];
+        }
+
+        if (preg_match('~^([A-Za-z0-9_-]{11})(?:[?&#].*)?$~', $value, $matches)) {
+            return $matches[1];
+        }
+
+        return null;
     }
 
     protected function afterSave(): void
@@ -171,7 +345,7 @@ class ProductImporter extends Importer
         // Обработка всех колонок, начинающихся с "Paraméter:"
         foreach ($this->data as $key => $value) {
             // Проверяем что это колонка параметра и значение не пустое
-            if (str_starts_with($key, 'Paraméter:') && !empty($value)) {
+            if (str_starts_with($key, 'Paraméter:') && ! empty($value)) {
                 // Извлекаем название параметра и тип
                 // Формат: "Paraméter: Gyártó||text"
                 $parts = explode('||', $key);
@@ -195,10 +369,10 @@ class ProductImporter extends Importer
 
     public static function getCompletedNotificationBody(Import $import): string
     {
-        $body = 'Импорт продуктов завершен. ' . Number::format($import->successful_rows) . ' ' . str('строка')->plural($import->successful_rows) . ' импортировано.';
+        $body = 'Импорт продуктов завершен. '.Number::format($import->successful_rows).' '.str('строка')->plural($import->successful_rows).' импортировано.';
 
         if ($failedRowsCount = $import->getFailedRowsCount()) {
-            $body .= ' ' . Number::format($failedRowsCount) . ' ' . str('строка')->plural($failedRowsCount) . ' не удалось импортировать.';
+            $body .= ' '.Number::format($failedRowsCount).' '.str('строка')->plural($failedRowsCount).' не удалось импортировать.';
         }
 
         return $body;

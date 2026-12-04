@@ -12,7 +12,9 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class ProductsTable
 {
@@ -33,6 +35,23 @@ class ProductsTable
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('termek_nev')
                     ->searchable(),
+                TextColumn::make('unas_status')
+                    ->label('UNAS')
+                    ->badge()
+                    ->placeholder('—')
+                    ->formatStateUsing(fn (?string $state): string => Product::UNAS_STATUS_LABELS[$state] ?? (string) $state)
+                    ->color(fn (?string $state): string => match ($state) {
+                        Product::UNAS_UPLOADED => 'success',
+                        Product::UNAS_QUEUED => 'warning',
+                        Product::UNAS_ERROR => 'danger',
+                        default => 'gray',
+                    })
+                    ->icon(fn (Product $record): ?string => $record->unas_status === Product::UNAS_UPLOADED && filled($record->unas_error)
+                        ? 'heroicon-o-exclamation-triangle'
+                        : null)
+                    ->tooltip(fn (Product $record): ?string => $record->unas_error)
+                    ->description(fn (Product $record): ?string => $record->unas_uploaded_at?->format('Y.m.d H:i'))
+                    ->sortable(),
                 TextColumn::make('additional_products_count')
                     ->counts('additionalProducts')
                     ->label('Kapcsolódó termékek')
@@ -114,6 +133,7 @@ class ProductsTable
                             $images .= "<img src='{$url}' style='max-width:40px; max-height:40px; object-fit:contain;' />";
                         }
                         $images .= '</div>';
+
                         return $images;
                     })
                     ->html() // разрешаем HTML в колонке
@@ -129,6 +149,11 @@ class ProductsTable
                     ->numeric()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('keszlet')
+                    ->label('Készlet')
+                    ->numeric()
+                    ->sortable()
+                    ->toggleable(),
                 TextColumn::make('egyseg')
                     ->searchable()
                     ->sortable()
@@ -164,8 +189,16 @@ class ProductsTable
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->poll(fn (): ?string => Product::where('unas_status', Product::UNAS_QUEUED)->exists() ? '15s' : null)
             ->filters([
-                //
+                SelectFilter::make('unas_status')
+                    ->label('UNAS státusz')
+                    ->options(['none' => 'Nem feltöltött', ...Product::UNAS_STATUS_LABELS])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        null, '' => $query,
+                        'none' => $query->whereNull('unas_status'),
+                        default => $query->where('unas_status', $data['value']),
+                    }),
             ])
             ->recordActions([
                 EditAction::make(),

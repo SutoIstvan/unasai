@@ -54,6 +54,7 @@
                                         <th class="p-2">legacy_lft</th>
                                         <th class="p-2">legacy_rgt</th>
                                         <th class="p-2">unas_id</th>
+                                        <th class="p-2">image_url</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -68,6 +69,7 @@
                                             <td class="p-2">{{ $row['legacy_lft'] ?? '' }}</td>
                                             <td class="p-2">{{ $row['legacy_rgt'] ?? '' }}</td>
                                             <td class="p-2">{{ $row['unas_id'] ?? '' }}</td>
+                                            <td class="p-2">{{ $row['image_url'] ?? '' }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>

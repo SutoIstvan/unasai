@@ -40,7 +40,8 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            // > максимального $timeout задач (UploadProductFilesToUnas = 1500 с)
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 1600),
             'after_commit' => false,
         ],
 

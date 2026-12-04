@@ -23,13 +23,13 @@ class ProductResource extends Resource
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
     protected static ?string $recordTitleAttribute = 'termek_nev';
-    
+
     protected static ?string $navigationLabel = 'Termékek';
-    
+
     protected static ?string $modelLabel = 'Termék';
-    
+
     protected static ?string $pluralModelLabel = 'Termékek';
-    
+
     public static function form(Schema $schema): Schema
     {
         return ProductForm::configure($schema);

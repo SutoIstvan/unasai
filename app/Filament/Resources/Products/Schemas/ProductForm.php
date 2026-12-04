@@ -71,6 +71,10 @@ class ProductForm
                 TextInput::make('max_menny')
                     ->numeric(),
                 TextInput::make('egyseg'),
+                TextInput::make('keszlet')
+                    ->label('Készlet')
+                    ->numeric()
+                    ->minValue(0),
                 TextInput::make('sef_url'),
                 TextInput::make('kep_alt_title'),
                 TextInput::make('kep_filenev'),
