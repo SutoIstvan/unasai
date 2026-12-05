@@ -12,6 +12,8 @@ class LegacyLinkUsage extends Model
 
     public const SOURCE_CATEGORY = 'category';
 
+    public const SOURCE_PAGE = 'page';
+
     public $timestamps = false;
 
     public $incrementing = false;
@@ -32,6 +34,10 @@ class LegacyLinkUsage extends Model
             $category = LegacyCategory::query()->find($this->source_id);
 
             return 'Kategória: '.($category?->name ?? "#{$this->source_id}");
+        }
+
+        if ($this->source_type === self::SOURCE_PAGE) {
+            return 'Oldal: '.(LegacyPage::query()->whereKey($this->source_id)->value('title') ?? "#{$this->source_id}");
         }
 
         $product = LegacyProduct::query()->find($this->source_id, ['sku', 'name']);

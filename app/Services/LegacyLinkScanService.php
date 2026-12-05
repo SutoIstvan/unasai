@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\LegacyCategory;
 use App\Models\LegacyLink;
 use App\Models\LegacyLinkUsage;
+use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Support\LegacyWebshop;
 use Illuminate\Database\Eloquent\Model;
@@ -13,8 +14,8 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * Собирает ссылки на старый сайт из описаний товаров и категорий в legacy_links / legacy_link_usages
- * и автоматически находит цель для ссылок на товары (/termek/…) и категории (/termekek/…/c/ID).
+ * Собирает ссылки на старый сайт из описаний товаров, категорий и текстов страниц в legacy_links / legacy_link_usages
+ * и автоматически находит цель для ссылок на товары (/termek/…), категории (/termekek/…/c/ID) и страницы (/oldal/…).
  *
  * Повторный запуск обновляет таблицу; ручные настройки (target_url, unlink) сохраняются.
  */
@@ -132,6 +133,10 @@ class LegacyLinkScanService
                 }
             });
 
+        foreach (LegacyPage::query()->get(['id', 'content']) as $page) {
+            $this->collect($found, LegacyLinkUsage::SOURCE_PAGE, $page->id, [$page->content]);
+        }
+
         ksort($found);
 
         return $found;
@@ -180,12 +185,19 @@ class LegacyLinkScanService
         }
 
         $categories = LegacyCategory::query()->where('depth', '>', 0)->get(['id', 'legacy_id', 'name', 'sef_url', 'unas_id'])->keyBy('legacy_id');
+        $pages = LegacyPage::query()->whereNotNull('sef_url')->get(['id', 'title', 'sef_url', 'unas_page_id'])->keyBy('sef_url');
 
-        return function (string $type, string $key) use ($productRoutes, $byLegacyId, $bySef, $bySku, $categories): ?Model {
+        return function (string $type, string $key) use ($productRoutes, $byLegacyId, $bySef, $bySku, $categories, $pages): ?Model {
             $path = explode('?', $key, 2)[0];
 
             if ($type === LegacyLink::TYPE_CATEGORY) {
                 return preg_match('~/c/(\d+)$~', $path, $match) ? $categories[(int) $match[1]] ?? null : null;
+            }
+
+            if ($type === LegacyLink::TYPE_PAGE) {
+                $sef = LegacyWebshop::sefUrl(substr($path, strlen('/oldal/')));
+
+                return $sef === null ? null : $pages[$sef] ?? null;
             }
 
             if ($type !== LegacyLink::TYPE_PRODUCT) {

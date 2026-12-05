@@ -512,6 +512,28 @@ class UnasApiClient
     }
 
     /**
+     * setPageContent (тартальми блоки). Результаты — в порядке $contents.
+     *
+     * @param  array<int, array<string, mixed>>  $contents
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setPageContentsTree(array $contents): array
+    {
+        return $this->setTree('setPageContent', 'PageContents', 'PageContent', $contents);
+    }
+
+    /**
+     * setPage (пункты меню / страницы). Результаты — в порядке $pages.
+     *
+     * @param  array<int, array<string, mixed>>  $pages
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setPagesTree(array $pages): array
+    {
+        return $this->setTree('setPage', 'Pages', 'Page', $pages);
+    }
+
+    /**
      * Все параметры товаров магазина: имя => ID.
      *
      * @return array<string, int>
@@ -1184,7 +1206,8 @@ class UnasApiClient
 
             $customers = $response->getName() === 'Customers' ? ($response->Customer ?? []) : [];
             // <StorageItems><StorageItem><Action>upload_file</Action><Error>You have reached your storage limit!…</Error>
-            $storageItems = $response->getName() === 'StorageItems' ? ($response->StorageItem ?? []) : [];
+            // и так же <Pages><Page>…, <PageContents><PageContent>…
+            $storageItems = in_array($response->getName(), ['StorageItems', 'Pages', 'PageContents'], true) ? $response->children() : [];
 
             foreach ([$this->productNodes($response), $this->categoryNodes($response), $customers, $storageItems] as $items) {
                 foreach ($items as $item) {

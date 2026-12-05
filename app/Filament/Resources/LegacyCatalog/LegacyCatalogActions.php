@@ -42,6 +42,7 @@ class LegacyCatalogActions
                         $line('Kategóriák', $result['categories']),
                         $line('Matricák', $result['labels']),
                         $line('Termékek', $result['products'])." (javított cikkszám: {$result['products']['sku_fixed']})",
+                        $line('Oldalak', $result['pages']),
                     ]))
                     ->success()
                     ->duration(20000)

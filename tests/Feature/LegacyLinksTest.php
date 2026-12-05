@@ -130,9 +130,9 @@ test('scans descriptions, resolves products and categories, and rewrites links',
 test('maps old files to UNAS storage folders and names', function () {
     $link = fn (string $url) => new LegacyLink(['old_url' => $url, 'type' => LegacyLink::TYPE_FILE]);
 
-    expect(LegacyFileUploadService::storageTarget($link('/files/editor/images/Logok/pdf-51.jpg')))->toBe(['folder' => 'regi-editor-images', 'name' => 'Logok-pdf-51.jpg'])
-        ->and(LegacyFileUploadService::storageTarget($link('/files/products/files/96/Ubbink víztartályok.PDF')))->toBe(['folder' => 'regi-termek-fajlok', 'name' => '96-Ubbink-viztartalyok.pdf'])
-        ->and(LegacyFileUploadService::storageTarget($link('/assets/cache/images/products/small/1946/jbl-po4.jpg')))->toBe(['folder' => 'regi-termek-kepek', 'name' => '1946-jbl-po4.jpg'])
+    expect(LegacyFileUploadService::storageTarget($link('/files/editor/images/Logok/pdf-51.jpg')))->toBe(['folder' => 'images', 'name' => 'Logok-pdf-51.jpg'])
+        ->and(LegacyFileUploadService::storageTarget($link('/files/products/files/96/Ubbink víztartályok.PDF')))->toBe(['folder' => 'termek-fajlok', 'name' => '96-Ubbink-viztartalyok.pdf'])
+        ->and(LegacyFileUploadService::storageTarget($link('/assets/cache/images/products/small/1946/jbl-po4.jpg')))->toBe(['folder' => 'termek-kepek', 'name' => '1946-jbl-po4.jpg'])
         ->and(LegacyFileUploadService::sourceUrl($link('/assets/cache/images/products/small/1946/jbl po4.jpg')))->toBe('https://www.florapack.hu/files/products/images/original/1946/jbl%20po4.jpg')
         ->and(LegacyFileUploadService::sourceUrl($link('/files/pdf/a b.pdf')))->toBe('https://www.florapack.hu/files/pdf/a%20b.pdf');
 });
@@ -161,8 +161,8 @@ test('uploads linked files to UNAS storage and rewrites links to the stored file
                     .'</StorageItems>');
             })(),
             str_ends_with($request->url(), '/getStorage') => Http::response('<StorageItems>'
-                .'<StorageItem><Type>file</Type><Name>to-001.jpg</Name><Url>https://shop.unas.hu/shop_ordered/1/pic/regi-editor-images/to-001.jpg</Url></StorageItem>'
-                .'<StorageItem><Type>file</Type><Name>katalogus.pdf</Name><Url>https://shop.unas.hu/shop_ordered/1/pic/regi-pdf/katalogus.pdf</Url></StorageItem>'
+                .'<StorageItem><Type>file</Type><Name>to-001.jpg</Name><Url>https://shop.unas.hu/shop_ordered/1/pic/images/to-001.jpg</Url></StorageItem>'
+                .'<StorageItem><Type>file</Type><Name>katalogus.pdf</Name><Url>https://shop.unas.hu/shop_ordered/1/pic/pdf/katalogus.pdf</Url></StorageItem>'
                 .'</StorageItems>'),
             default => Http::response('', 404),
         };
@@ -173,7 +173,7 @@ test('uploads linked files to UNAS storage and rewrites links to the stored file
     expect($result['files'])->toBe(2)
         ->and($result['too_large'])->toBe(1)
         ->and($setStorage)->toHaveCount(2)
-        ->and(implode('', $setStorage))->toContain('<Folder>regi-pdf</Folder>')
+        ->and(implode('', $setStorage))->toContain('<Folder>pdf</Folder>')
         ->and(implode('', $setStorage))->toContain('<Url>https://www.florapack.hu/files/pdf/katalogus.pdf</Url>')
         ->and(implode('', $setStorage))->not->toContain('nagy.pdf');
 
@@ -183,9 +183,43 @@ test('uploads linked files to UNAS storage and rewrites links to the stored file
         ->and(LegacyLink::query()->where('old_url', '/files/pdf/nagy.pdf')->value('status'))->toBe(LegacyLink::STATUS_WAITING);
 
     expect(app(LegacyLinkRewriter::class)->rewrite($html))
-        ->toContain('src="https://shop.unas.hu/shop_ordered/1/pic/regi-editor-images/to-001.jpg"')
-        ->toContain('href="https://shop.unas.hu/shop_ordered/1/pic/regi-pdf/katalogus.pdf"')
+        ->toContain('src="https://shop.unas.hu/shop_ordered/1/pic/images/to-001.jpg"')
+        ->toContain('href="https://shop.unas.hu/shop_ordered/1/pic/pdf/katalogus.pdf"')
         ->toContain('href="https://www.florapack.hu/files/pdf/nagy.pdf"');
+});
+
+test('uploads a whole folder in one setStorage call and derives URLs without getStorage once the base is known', function () {
+    config(['services.unas.api_key' => 'k', 'services.unas.base_url' => 'https://api.unas.eu/shop/', 'services.unas.legacy_file_batch_size' => 50]);
+
+    $html = collect(range(1, 30))->map(fn (int $i) => '<img src="/files/editor/images/kep-'.$i.'.jpg">')->implode('');
+    legacyProduct(['long_description' => $html.'<img src="/files/editor/images/mar-fent.jpg">']);
+    app(LegacyLinkScanService::class)->scan([]);
+
+    // Один файл уже загружен раньше — по нему известна база хранилища
+    LegacyLink::query()->where('old_url', '/files/editor/images/mar-fent.jpg')->update([
+        'file_status' => LegacyLink::FILE_UPLOADED,
+        'file_storage_path' => 'images/mar-fent.jpg',
+        'file_unas_url' => 'https://shop.unas.hu/shop_ordered/1/pic/images/mar-fent.jpg',
+    ]);
+
+    $calls = [];
+    Http::fake(function (Request $request) use (&$calls) {
+        if (str_ends_with($request->url(), '/login')) {
+            return Http::response('<Params><Token>t</Token></Params>');
+        }
+
+        $calls[] = basename($request->url());
+        $items = str_repeat('<StorageItem><Action>upload_file</Action><Status>ok</Status></StorageItem>', substr_count($request->body(), 'upload_file'));
+
+        return Http::response('<StorageItems><StorageItem><Action>create_folder</Action><Status>ok</Status></StorageItem>'.$items.'</StorageItems>');
+    });
+
+    $result = app(LegacyFileUploadService::class)->dispatch(); // queue=sync
+
+    expect($result['jobs'])->toBe(1)
+        ->and($calls)->toBe(['setStorage'])
+        ->and(LegacyLink::query()->where('old_url', '/files/editor/images/kep-7.jpg')->value('file_unas_url'))
+        ->toBe('https://shop.unas.hu/shop_ordered/1/pic/images/kep-7.jpg');
 });
 
 test('retries storage upload without create_folder when the folder already exists', function () {
@@ -206,14 +240,14 @@ test('retries storage upload without create_folder when the folder already exist
     });
 
     $client = app(UnasApiClient::class);
-    $results = $client->uploadStorageFiles('regi-pdf', [['name' => 'a.pdf', 'url' => 'https://www.florapack.hu/files/pdf/a.pdf']]);
+    $results = $client->uploadStorageFiles('pdf', [['name' => 'a.pdf', 'url' => 'https://www.florapack.hu/files/pdf/a.pdf']]);
 
     expect($results)->toBe([['status' => 'ok', 'error' => null]])
         ->and($bodies)->toHaveCount(2)
         ->and($bodies[1])->not->toContain('create_folder');
 
     // Папка запомнена — следующий запрос сразу без create_folder
-    $client->uploadStorageFiles('regi-pdf', [['name' => 'b.pdf', 'url' => 'https://www.florapack.hu/files/pdf/b.pdf']]);
+    $client->uploadStorageFiles('pdf', [['name' => 'b.pdf', 'url' => 'https://www.florapack.hu/files/pdf/b.pdf']]);
     expect($bodies)->toHaveCount(3)->and($bodies[2])->not->toContain('create_folder');
 });
 

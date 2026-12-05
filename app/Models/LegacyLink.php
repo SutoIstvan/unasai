@@ -150,6 +150,10 @@ class LegacyLink extends Model
             return '/'.$target->sef_url;
         }
 
+        if ($target instanceof LegacyPage && $target->unas_page_id !== null && $target->sef_url) {
+            return '/'.$target->sef_url;
+        }
+
         return null;
     }
 

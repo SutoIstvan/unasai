@@ -50,6 +50,11 @@ return [
         'storage_batch_size' => env('UNAS_STORAGE_BATCH_SIZE', 20),
         // Файлы из описаний старого сайта больше этого размера (МБ) не загружаются в хранилище UNAS
         'legacy_file_max_mb' => env('UNAS_LEGACY_FILE_MAX_MB', 20),
+        // Один setStorage (лимит 30/час): до N файлов и до M МБ — UNAS сам скачивает их по URL
+        'legacy_file_batch_size' => env('UNAS_LEGACY_FILE_BATCH_SIZE', 50),
+        'legacy_file_batch_mb' => env('UNAS_LEGACY_FILE_BATCH_MB', 50),
+        // Адрес витрины UNAS (для ссылок «открыть в UNAS» в админке)
+        'shop_url' => env('UNAS_SHOP_URL', 'https://mala2.unas.hu'),
         'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 100),
         'customer_batch_size' => env('UNAS_CUSTOMER_BATCH_SIZE', 100),
         'order_batch_size' => env('UNAS_ORDER_BATCH_SIZE', 50),
@@ -78,8 +83,11 @@ return [
             'getSticker' => 100,
             'getProductParameter' => 100,
             'setProductParameter' => 100,
-            'getStorage' => (int) env('UNAS_RATE_MULTI', 10),
-            'setStorage' => (int) env('UNAS_RATE_MULTI', 10),
+            // UNAS: getStorage/setStorage и get/setPageContent — 30 вызовов/час на PREMIUM, 90 на VIP (берём с запасом)
+            'getStorage' => (int) env('UNAS_RATE_STORAGE', 28),
+            'setStorage' => (int) env('UNAS_RATE_STORAGE', 28),
+            'getPageContent' => (int) env('UNAS_RATE_STORAGE', 28),
+            'setPageContent' => (int) env('UNAS_RATE_STORAGE', 28),
         ],
         'image_hosts' => array_values(array_filter(array_map(
             'trim',

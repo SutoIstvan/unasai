@@ -5,9 +5,11 @@ namespace App\Filament\Resources\LegacyCatalog;
 use App\Filament\Resources\LegacyCatalog\Pages\ListLegacyLinks;
 use App\Models\LegacyLink;
 use App\Models\LegacyLinkUsage;
+use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Services\LegacyCategoryUploadService;
 use App\Services\LegacyFileUploadService;
+use App\Services\LegacyPageUploadService;
 use App\Services\LegacyProductUploadService;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -38,7 +40,7 @@ class LegacyLinkResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = LegacyCatalogActions::GROUP;
 
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 6;
 
     protected static ?string $navigationLabel = 'Linkek';
 
@@ -61,9 +63,12 @@ class LegacyLinkResource extends Resource
                     ->searchable()
                     ->wrap()
                     ->url(fn (LegacyLink $record): string => $record->oldSiteUrl(), shouldOpenInNewTab: true)
-                    ->description(fn (LegacyLink $record): ?string => $record->target instanceof LegacyProduct
-                        ? "→ {$record->target->sku} — {$record->target->name}"
-                        : ($record->target ? '→ '.$record->target->name : null)),
+                    ->description(fn (LegacyLink $record): ?string => match (true) {
+                        $record->target instanceof LegacyProduct => "→ {$record->target->sku} — {$record->target->name}",
+                        $record->target instanceof LegacyPage => '→ Oldal: '.$record->target->title,
+                        $record->target !== null => '→ '.$record->target->name,
+                        default => null,
+                    }),
                 TextColumn::make('type')
                     ->label('Típus')
                     ->badge()
@@ -100,6 +105,16 @@ class LegacyLinkResource extends Resource
             ->filters([
                 SelectFilter::make('type')->label('Típus')->options(LegacyLink::TYPE_LABELS),
                 SelectFilter::make('status')->label('Állapot')->options(LegacyLink::STATUS_LABELS),
+                SelectFilter::make('source')
+                    ->label('Hol szerepel')
+                    ->options([
+                        LegacyLinkUsage::SOURCE_PRODUCT => 'Termékleírásokban',
+                        LegacyLinkUsage::SOURCE_CATEGORY => 'Kategórialeírásokban',
+                        LegacyLinkUsage::SOURCE_PAGE => 'Tartalmi oldalakon',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->whereHas('usages', fn (Builder $q) => $q->where('source_type', $data['value']))),
                 SelectFilter::make('file_status')
                     ->label('Fájl állapota')
                     ->options(['none' => 'Nincs feltöltve'] + LegacyLink::FILE_STATUS_LABELS + ['too_large' => 'Túl nagy'])
@@ -183,11 +198,14 @@ class LegacyLinkResource extends Resource
     {
         $productIds = null;
         $categoryIds = null;
+        $pageIds = null;
 
         if ($linkIds !== null) {
             $usages = LegacyLinkUsage::query()->whereIn('legacy_link_id', $linkIds)->get(['source_type', 'source_id']);
-            $productIds = $usages->where('source_type', LegacyLinkUsage::SOURCE_PRODUCT)->pluck('source_id')->unique()->values()->all();
-            $categoryIds = $usages->where('source_type', LegacyLinkUsage::SOURCE_CATEGORY)->pluck('source_id')->unique()->values()->all();
+            $sources = fn (string $type): array => $usages->where('source_type', $type)->pluck('source_id')->unique()->values()->all();
+            $productIds = $sources(LegacyLinkUsage::SOURCE_PRODUCT);
+            $categoryIds = $sources(LegacyLinkUsage::SOURCE_CATEGORY);
+            $pageIds = $sources(LegacyLinkUsage::SOURCE_PAGE);
         }
 
         $products = app(LegacyProductUploadService::class)->dispatch(
@@ -195,8 +213,9 @@ class LegacyLinkResource extends Resource
             LegacyProductUploadService::MODE_DESCRIPTION,
         );
         $categories = $categoryIds === [] ? ['categories' => 0] : app(LegacyCategoryUploadService::class)->dispatchChangedDescriptions($categoryIds);
+        $pages = $pageIds === [] ? ['pages' => 0] : app(LegacyPageUploadService::class)->dispatchChangedDescriptions($pageIds);
 
-        if ($products['products'] === 0 && $categories['categories'] === 0) {
+        if ($products['products'] === 0 && $categories['categories'] === 0 && $pages['pages'] === 0) {
             Notification::make()->title('Nincs változott leírás')->body('A UNAS-ban lévő leírások már az aktuális linkeket tartalmazzák.')->warning()->send();
 
             return;
@@ -204,7 +223,7 @@ class LegacyLinkResource extends Resource
 
         Notification::make()
             ->title('Leírások frissítése elindítva')
-            ->body("{$products['products']} termék ({$products['jobs']} feladat) és {$categories['categories']} kategória a sorban (queue worker szükséges).")
+            ->body("{$products['products']} termék ({$products['jobs']} feladat), {$categories['categories']} kategória és {$pages['pages']} oldal a sorban (queue worker szükséges).")
             ->success()
             ->send();
     }

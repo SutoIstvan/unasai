@@ -18,19 +18,23 @@ use Throwable;
  * UNAS сам скачивает файл со старого сайта — поэтому это нужно сделать, пока старый сайт работает.
  *
  * Раскладка в Fájlkezelő (одна папка на группу, подпапки старого сайта — в имени файла):
- *   /files/editor/images/Logok/a.jpg         → regi-editor-images/Logok-a.jpg
- *   /files/products/files/96/a.pdf           → regi-termek-fajlok/96-a.pdf
- *   /files/products/images/original/12/a.jpg → regi-termek-kepek/12-a.jpg (и /assets/cache/… — из оригинала)
+ *   /files/editor/images/Logok/a.jpg         → images/Logok-a.jpg
+ *   /files/editor/files/a.jpg                → files/a.jpg
+ *   /files/products/files/96/a.pdf           → termek-fajlok/96-a.pdf
+ *   /files/products/images/original/12/a.jpg → termek-kepek/12-a.jpg (и /assets/cache/… — из оригинала)
  */
 class LegacyFileUploadService
 {
     private const FOLDERS = [
-        '/files/editor/images/' => 'regi-editor-images',
-        '/files/editor/files/' => 'regi-editor-files',
-        '/files/pdf/' => 'regi-pdf',
-        '/files/products/files/' => 'regi-termek-fajlok',
-        '/files/products/images/original/' => 'regi-termek-kepek',
+        '/files/editor/images/' => 'images',
+        '/files/editor/files/' => 'files',
+        '/files/pdf/' => 'pdf',
+        '/files/products/files/' => 'termek-fajlok',
+        '/files/products/images/original/' => 'termek-kepek',
     ];
+
+    /** База URL хранилища UNAS ('' — ещё неизвестна, null — не определяли). */
+    private ?string $storageBaseUrl = null;
 
     public function __construct(private readonly UnasApiClient $client) {}
 
@@ -71,7 +75,7 @@ class LegacyFileUploadService
             $path = '/files/products/images/original/'.$match[1];
         }
 
-        $folder = 'regi-egyeb';
+        $folder = 'egyeb';
         $rest = ltrim($path, '/');
 
         foreach (self::FOLDERS as $prefix => $name) {
@@ -177,10 +181,10 @@ class LegacyFileUploadService
         }
 
         $chunks = $links->groupBy(fn (LegacyLink $link): string => dirname($link->file_storage_path))
-            ->flatMap(fn (Collection $group) => $group->chunk(max(1, (int) config('services.unas.storage_batch_size', 20))));
+            ->flatMap(fn (Collection $group): array => $this->batches($group->values()));
 
         foreach ($chunks as $chunk) {
-            UploadLegacyFilesToUnas::dispatch($chunk->modelKeys());
+            UploadLegacyFilesToUnas::dispatch($chunk->pluck('id')->all());
         }
 
         return ['files' => $links->count(), 'bytes' => (int) $links->sum('file_size'), 'jobs' => $chunks->count(), 'too_large' => $tooLarge->count()];
@@ -225,6 +229,17 @@ class LegacyFileUploadService
                 continue;
             }
 
+            // UNAS сохраняет файл как есть: URL = {база хранилища}{папка}/{имя} — getStorage не нужен (лимит 30/час)
+            if (($base = $this->storageBaseUrl()) !== null) {
+                $uploaded->each(fn (LegacyLink $link) => $link->forceFill([
+                    'file_status' => LegacyLink::FILE_UPLOADED,
+                    'file_unas_url' => $base.$link->file_storage_path,
+                    'file_error' => null,
+                ])->save());
+
+                continue;
+            }
+
             try {
                 $urls = $this->client->listStorageFiles($folder);
             } catch (UnasRateLimitException $exception) {
@@ -242,7 +257,59 @@ class LegacyFileUploadService
                     ? $this->markError($link, 'Feltöltve, de a getStorage nem adta vissza.')
                     : $link->forceFill(['file_status' => LegacyLink::FILE_UPLOADED, 'file_unas_url' => $url, 'file_error' => null])->save();
             }
+
+            $this->storageBaseUrl = null; // база теперь известна — следующие пачки обойдутся без getStorage
         }
+    }
+
+    /**
+     * Пачки для одного setStorage: не больше N файлов и M МБ (UNAS скачивает файлы во время запроса).
+     *
+     * @param  Collection<int, LegacyLink>  $links
+     * @return array<int, Collection<int, LegacyLink>>
+     */
+    private function batches(Collection $links): array
+    {
+        $maxFiles = max(1, (int) config('services.unas.legacy_file_batch_size', 50));
+        $maxBytes = max(1, (int) config('services.unas.legacy_file_batch_mb', 50)) * 1024 * 1024;
+        $batches = [];
+        $batch = collect();
+        $bytes = 0;
+
+        foreach ($links as $link) {
+            $size = (int) $link->file_size;
+
+            if ($batch->isNotEmpty() && ($batch->count() >= $maxFiles || $bytes + $size > $maxBytes)) {
+                $batches[] = $batch;
+                $batch = collect();
+                $bytes = 0;
+            }
+
+            $batch->push($link);
+            $bytes += $size;
+        }
+
+        if ($batch->isNotEmpty()) {
+            $batches[] = $batch;
+        }
+
+        return $batches;
+    }
+
+    /** "https://shop.unas.hu/shop_ordered/{id}/pic/" — по любому уже загруженному файлу; null — ещё неизвестно. */
+    private function storageBaseUrl(): ?string
+    {
+        if ($this->storageBaseUrl !== null) {
+            return $this->storageBaseUrl ?: null;
+        }
+
+        $link = self::query()->where('file_status', LegacyLink::FILE_UPLOADED)->whereNotNull('file_storage_path')->first(['file_unas_url', 'file_storage_path']);
+
+        $this->storageBaseUrl = $link !== null && str_ends_with((string) $link->file_unas_url, '/'.$link->file_storage_path)
+            ? substr($link->file_unas_url, 0, -strlen($link->file_storage_path))
+            : '';
+
+        return $this->storageBaseUrl ?: null;
     }
 
     private function failQueued(string $error): void

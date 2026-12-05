@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\LegacyCategory;
 use App\Models\LegacyLabel;
 use App\Models\LegacyManufacturer;
+use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Support\LegacyWebshop;
 use Illuminate\Database\Connection;
@@ -27,7 +28,10 @@ class LegacyCatalogImportService
     private const LANG = 1;
 
     /** Поля, которые не приходят из MySQL — их изменение не считается изменением данных. */
-    private const UNAS_FIELDS = ['unas_id', 'unas_status', 'unas_error', 'unas_uploaded_at', 'unas_images_hash', 'unas_relations_at'];
+    private const UNAS_FIELDS = [
+        'unas_id', 'unas_status', 'unas_error', 'unas_uploaded_at', 'unas_images_hash', 'unas_relations_at',
+        'unas_page_id', 'unas_content_id', 'unas_description_hash',
+    ];
 
     private Connection $db;
 
@@ -43,7 +47,46 @@ class LegacyCatalogImportService
             'categories' => $this->importCategories(),
             'labels' => $this->importLabels(),
             'products' => $this->importProducts(),
+            'pages' => $this->importPages(),
         ];
+    }
+
+    /**
+     * Тартальми страницы (ci_pages) с SEO-URL (ci_routes) и мета-данными.
+     *
+     * @return array<string, int>
+     */
+    private function importPages(): array
+    {
+        $stats = $this->emptyStats();
+        $seo = $this->seo('page');
+
+        foreach ($this->db->table('ci_pages')->where('language', self::LANG)->orderBy('id')->get() as $row) {
+            $pageSeo = $seo[$row->id] ?? [];
+            $updated = $row->updated ?: $row->created;
+
+            $this->upsert(LegacyPage::class, ['legacy_id' => (int) $row->id], [
+                'title' => trim((string) $row->page_title),
+                'menu_title' => LegacyWebshop::clean($row->menu_title),
+                'sef_url' => $this->sefUrl($pageSeo['url'] ?? null),
+                'content' => $this->html($row->content),
+                'active' => (bool) $row->active,
+                'menu' => (bool) $row->menu,
+                'footer_menu' => (bool) $row->footmenu,
+                'contact_form' => (bool) $row->contact_form,
+                'front_page' => (bool) $row->front_page,
+                'meta_title' => $pageSeo['title'] ?? null,
+                'meta_description' => $pageSeo['description'] ?? null,
+                'meta_keywords' => $pageSeo['keywords'] ?? null,
+                'legacy_updated_at' => match (true) {
+                    ! $updated => null,
+                    is_numeric($updated) => date('Y-m-d H:i:s', (int) $updated),
+                    default => date('Y-m-d H:i:s', strtotime((string) $updated) ?: time()),
+                },
+            ], $stats);
+        }
+
+        return $stats;
     }
 
     /**

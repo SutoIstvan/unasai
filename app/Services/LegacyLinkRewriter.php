@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\LegacyCategory;
 use App\Models\LegacyLink;
+use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use Illuminate\Support\Collection;
 
@@ -183,6 +184,10 @@ class LegacyLinkRewriter
             LegacyCategory::class => LegacyCategory::query()
                 ->whereKey($links->where('target_type', LegacyCategory::class)->pluck('target_id')->unique()->all())
                 ->get(['id', 'unas_id', 'sef_url'])
+                ->keyBy('id'),
+            LegacyPage::class => LegacyPage::query()
+                ->whereKey($links->where('target_type', LegacyPage::class)->pluck('target_id')->unique()->all())
+                ->get(['id', 'unas_page_id', 'sef_url'])
                 ->keyBy('id'),
         ];
 
