@@ -12,6 +12,7 @@ use App\Services\LegacyProductUploadService;
 use App\Services\UnasApiClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
@@ -127,6 +128,19 @@ test('scans descriptions, resolves products and categories, and rewrites links',
     expect(LegacyLink::query()->where('old_url', '/oldal/katalogus-oase')->value('target_url'))->toBe('/katalogus-oase');
 });
 
+test('unlinked files: images are removed, links keep their text', function () {
+    $html = '<p><a href="https://www.florapack.hu/files/pdf/regi.pdf"><img alt="" src="/images/stories/pdf.jpg" /> Katalógus</a>'
+        .'<img src="/files/products/images/original/1/ok.jpg"></p>';
+    legacyProduct(['long_description' => $html]);
+    app(LegacyLinkScanService::class)->scan([]);
+
+    LegacyLink::query()->whereIn('old_url', ['/files/pdf/regi.pdf', '/images/stories/pdf.jpg'])->update(['unlink' => true]);
+    app(LegacyLinkRewriter::class)->flush();
+
+    expect(app(LegacyLinkRewriter::class)->rewrite($html))
+        ->toBe('<p> Katalógus<img src="/files/products/images/original/1/ok.jpg"></p>');
+});
+
 test('maps old files to UNAS storage folders and names', function () {
     $link = fn (string $url) => new LegacyLink(['old_url' => $url, 'type' => LegacyLink::TYPE_FILE]);
 
@@ -192,15 +206,11 @@ test('uploads a whole folder in one setStorage call and derives URLs without get
     config(['services.unas.api_key' => 'k', 'services.unas.base_url' => 'https://api.unas.eu/shop/', 'services.unas.legacy_file_batch_size' => 50]);
 
     $html = collect(range(1, 30))->map(fn (int $i) => '<img src="/files/editor/images/kep-'.$i.'.jpg">')->implode('');
-    legacyProduct(['long_description' => $html.'<img src="/files/editor/images/mar-fent.jpg">']);
+    legacyProduct(['long_description' => $html]);
     app(LegacyLinkScanService::class)->scan([]);
 
-    // Один файл уже загружен раньше — по нему известна база хранилища
-    LegacyLink::query()->where('old_url', '/files/editor/images/mar-fent.jpg')->update([
-        'file_status' => LegacyLink::FILE_UPLOADED,
-        'file_storage_path' => 'images/mar-fent.jpg',
-        'file_unas_url' => 'https://shop.unas.hu/shop_ordered/1/pic/images/mar-fent.jpg',
-    ]);
+    // База хранилища этого магазина уже известна по прошлой загрузке (getStorage)
+    Cache::forever(LegacyFileUploadService::storageBaseCacheKey(), 'https://shop.unas.hu/shop_ordered/1/pic/');
 
     $calls = [];
     Http::fake(function (Request $request) use (&$calls) {
@@ -220,6 +230,41 @@ test('uploads a whole folder in one setStorage call and derives URLs without get
         ->and($calls)->toBe(['setStorage'])
         ->and(LegacyLink::query()->where('old_url', '/files/editor/images/kep-7.jpg')->value('file_unas_url'))
         ->toBe('https://shop.unas.hu/shop_ordered/1/pic/images/kep-7.jpg');
+});
+
+test('ignores file URLs of a previous shop and takes the storage base from getStorage of the current one', function () {
+    config(['services.unas.api_key' => 'new-shop', 'services.unas.base_url' => 'https://api.unas.eu/shop/']);
+
+    legacyProduct(['long_description' => '<img src="/files/editor/images/a.jpg"><img src="/files/editor/images/b.jpg"><img src="/files/pdf/c.pdf">']);
+    app(LegacyLinkScanService::class)->scan([]);
+
+    // Файл, загруженный в прежний магазин (другой API-ключ), — его база не подходит
+    LegacyLink::query()->where('old_url', '/files/editor/images/b.jpg')->update([
+        'file_status' => LegacyLink::FILE_UPLOADED,
+        'file_storage_path' => 'images/b.jpg',
+        'file_unas_url' => 'https://shop.unas.hu/shop_ordered/1/pic/images/b.jpg',
+    ]);
+
+    $calls = [];
+    Http::fake(function (Request $request) use (&$calls) {
+        if (str_ends_with($request->url(), '/login')) {
+            return Http::response('<Params><Token>t</Token></Params>');
+        }
+
+        $calls[] = basename($request->url());
+
+        return str_ends_with($request->url(), '/getStorage')
+            ? Http::response('<StorageItems><StorageItem><Type>file</Type><Name>a.jpg</Name><Url>https://shop.unas.hu/shop_ordered/2/pic/images/a.jpg</Url></StorageItem></StorageItems>')
+            : Http::response('<StorageItems><StorageItem><Action>create_folder</Action><Status>ok</Status></StorageItem><StorageItem><Action>upload_file</Action><Status>ok</Status></StorageItem></StorageItems>');
+    });
+
+    app(LegacyFileUploadService::class)->dispatch(); // queue=sync; сначала папка images, потом pdf
+
+    expect(LegacyLink::query()->where('old_url', '/files/editor/images/a.jpg')->value('file_unas_url'))
+        ->toBe('https://shop.unas.hu/shop_ordered/2/pic/images/a.jpg')
+        ->and(LegacyLink::query()->where('old_url', '/files/pdf/c.pdf')->value('file_unas_url'))
+        ->toBe('https://shop.unas.hu/shop_ordered/2/pic/pdf/c.pdf')
+        ->and($calls)->toBe(['setStorage', 'getStorage', 'setStorage']);
 });
 
 test('retries storage upload without create_folder when the folder already exists', function () {

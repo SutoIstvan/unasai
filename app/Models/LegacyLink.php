@@ -154,7 +154,35 @@ class LegacyLink extends Model
             return '/'.$target->sef_url;
         }
 
+        if ($target instanceof LegacyNews && $target->unas_content_id !== null && $target->sef_url) {
+            return '/'.$target->sef_url;
+        }
+
+        if ($target instanceof LegacyGallery && $target->unas_page_id !== null && $target->sef_url) {
+            return '/'.$target->sef_url;
+        }
+
+        // Список новостей → страница-блог «Hírek» в UNAS
+        if ($this->type === self::TYPE_NEWS && in_array($this->old_url, ['/hirek', '/hir'], true)) {
+            return self::newsPageUrl();
+        }
+
+        // Список галерей → страница «Képgaléria» (создаётся при загрузке первой галереи)
+        if ($this->type === self::TYPE_GALLERY && $this->old_url === '/kepgaleria') {
+            return self::galleryPageUrl();
+        }
+
         return null;
+    }
+
+    public static function galleryPageUrl(): string
+    {
+        return '/'.trim((string) config('services.unas.gallery_page_sef', 'kepgaleria'), '/');
+    }
+
+    public static function newsPageUrl(): string
+    {
+        return '/'.trim((string) config('services.unas.news_page_sef', 'hirek'), '/');
     }
 
     /** Адрес для подстановки в описание; null — не менять (или убрать ссылку, если unlink). */

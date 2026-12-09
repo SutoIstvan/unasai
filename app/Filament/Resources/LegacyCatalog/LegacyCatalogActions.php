@@ -42,7 +42,10 @@ class LegacyCatalogActions
                         $line('Kategóriák', $result['categories']),
                         $line('Matricák', $result['labels']),
                         $line('Termékek', $result['products'])." (javított cikkszám: {$result['products']['sku_fixed']})",
+                        "Csatolmányok: {$result['attachments']['files']} dokumentum {$result['attachments']['products']} terméknél (változott: {$result['attachments']['updated']})",
                         $line('Oldalak', $result['pages']),
+                        $line('Hírek', $result['news']),
+                        $line('Galériák', $result['galleries']),
                     ]))
                     ->success()
                     ->duration(20000)

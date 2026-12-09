@@ -55,12 +55,20 @@ return [
         'legacy_file_batch_mb' => env('UNAS_LEGACY_FILE_BATCH_MB', 50),
         // Адрес витрины UNAS (для ссылок «открыть в UNAS» в админке)
         'shop_url' => env('UNAS_SHOP_URL', 'https://mala2.unas.hu'),
+        // Страница-блог в UNAS, куда переносятся новости старого сайта (ищется по SEO-URL), и автор записей
+        'news_page_sef' => env('UNAS_NEWS_PAGE_SEF', 'hirek'),
+        'news_author' => env('UNAS_NEWS_AUTHOR', 'FloraPack'),
+        // Страница-раздел «Képgaléria» в UNAS (создаётся автоматически), под ней — страницы галерей
+        'gallery_page_sef' => env('UNAS_GALLERY_PAGE_SEF', 'kepgaleria'),
+        'gallery_page_name' => env('UNAS_GALLERY_PAGE_NAME', 'Képgaléria'),
         'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 100),
         'customer_batch_size' => env('UNAS_CUSTOMER_BATCH_SIZE', 100),
         'order_batch_size' => env('UNAS_ORDER_BATCH_SIZE', 50),
         // Картинки товаров MySQL-каталога: encoded — скачиваем и шлём base64 (появляются сразу),
         // url — UNAS сам скачивает по ссылке по своему расписанию (с задержкой)
         'product_image_import' => env('UNAS_PRODUCT_IMAGE_IMPORT', 'encoded'),
+        // Сколько картинок старого сайта скачивать одновременно (encoded-режим)
+        'image_download_concurrency' => env('UNAS_IMAGE_DOWNLOAD_CONCURRENCY', 8),
         // Максимальный размер одного setProduct с картинками в base64 (МБ)
         'product_request_max_mb' => env('UNAS_PRODUCT_REQUEST_MAX_MB', 20),
         // Вызовов в час (скользящее окно), с запасом от лимитов UNAS PREMIUM.

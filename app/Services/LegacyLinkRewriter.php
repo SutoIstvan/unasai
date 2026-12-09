@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Models\LegacyCategory;
+use App\Models\LegacyGallery;
 use App\Models\LegacyLink;
+use App\Models\LegacyNews;
 use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
+use App\Support\LegacyHtmlNormalizer;
 use Illuminate\Support\Collection;
 
 /**
@@ -121,7 +124,18 @@ class LegacyLinkRewriter
             return $html;
         }
 
-        // 1. unlink: <a href="старая">текст</a> → текст
+        // 1. unlink картинки (файла нет даже на старом сайте): <img src="старая"> убираем целиком
+        $html = preg_replace_callback('~<img\b[^>]*>~is', function (array $match): string {
+            if (preg_match(self::ATTRIBUTE_PATTERN, $match[0], $src) && strtolower($src[1]) === 'src') {
+                if ($this->find($src[4])?->shouldUnlink()) {
+                    return '';
+                }
+            }
+
+            return $match[0];
+        }, $html) ?? $html;
+
+        // 2. unlink: <a href="старая">текст</a> → текст
         $html = preg_replace_callback('~<a\b([^>]*)>(.*?)</a>~is', function (array $match): string {
             if (preg_match(self::ATTRIBUTE_PATTERN, $match[1], $href) && strtolower($href[1]) === 'href') {
                 $link = $this->find($href[4]);
@@ -134,7 +148,7 @@ class LegacyLinkRewriter
             return $match[0];
         }, $html) ?? $html;
 
-        // 2. href/src → новый адрес
+        // 3. href/src → новый адрес
         return preg_replace_callback(self::ATTRIBUTE_PATTERN, function (array $match): string {
             $normalized = self::normalize($match[4]);
             $url = $normalized === null ? null : $this->find($match[4])?->effectiveUrl();
@@ -149,6 +163,12 @@ class LegacyLinkRewriter
 
             return $match[1].$match[2].$match[3].htmlspecialchars($url, ENT_QUOTES | ENT_HTML5, 'UTF-8', false).$match[3];
         }, $html) ?? $html;
+    }
+
+    /** HTML для отправки в UNAS: ссылки заменены, разметка почищена (LegacyHtmlNormalizer). */
+    public function prepare(?string $html): ?string
+    {
+        return LegacyHtmlNormalizer::normalize($this->rewrite($html));
     }
 
     /** Сбросить кэш (после изменения таблицы ссылок или загрузки товаров). */
@@ -175,7 +195,7 @@ class LegacyLinkRewriter
             return $this->links;
         }
 
-        $links = LegacyLink::query()->get(['id', 'url_hash', 'type', 'target_type', 'target_id', 'target_url', 'unlink', 'file_unas_url']);
+        $links = LegacyLink::query()->get(['id', 'url_hash', 'old_url', 'type', 'target_type', 'target_id', 'target_url', 'unlink', 'file_unas_url']);
         $targets = [
             LegacyProduct::class => LegacyProduct::query()
                 ->whereKey($links->where('target_type', LegacyProduct::class)->pluck('target_id')->unique()->all())
@@ -187,6 +207,14 @@ class LegacyLinkRewriter
                 ->keyBy('id'),
             LegacyPage::class => LegacyPage::query()
                 ->whereKey($links->where('target_type', LegacyPage::class)->pluck('target_id')->unique()->all())
+                ->get(['id', 'unas_page_id', 'sef_url'])
+                ->keyBy('id'),
+            LegacyNews::class => LegacyNews::query()
+                ->whereKey($links->where('target_type', LegacyNews::class)->pluck('target_id')->unique()->all())
+                ->get(['id', 'unas_content_id', 'sef_url'])
+                ->keyBy('id'),
+            LegacyGallery::class => LegacyGallery::query()
+                ->whereKey($links->where('target_type', LegacyGallery::class)->pluck('target_id')->unique()->all())
                 ->get(['id', 'unas_page_id', 'sef_url'])
                 ->keyBy('id'),
         ];

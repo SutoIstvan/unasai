@@ -14,6 +14,10 @@ class LegacyLinkUsage extends Model
 
     public const SOURCE_PAGE = 'page';
 
+    public const SOURCE_NEWS = 'news';
+
+    public const SOURCE_GALLERY = 'gallery';
+
     public $timestamps = false;
 
     public $incrementing = false;
@@ -38,6 +42,14 @@ class LegacyLinkUsage extends Model
 
         if ($this->source_type === self::SOURCE_PAGE) {
             return 'Oldal: '.(LegacyPage::query()->whereKey($this->source_id)->value('title') ?? "#{$this->source_id}");
+        }
+
+        if ($this->source_type === self::SOURCE_NEWS) {
+            return 'Hír: '.(LegacyNews::query()->whereKey($this->source_id)->value('title') ?? "#{$this->source_id}");
+        }
+
+        if ($this->source_type === self::SOURCE_GALLERY) {
+            return 'Galéria: '.(LegacyGallery::query()->whereKey($this->source_id)->value('title') ?? "#{$this->source_id}");
         }
 
         $product = LegacyProduct::query()->find($this->source_id, ['sku', 'name']);

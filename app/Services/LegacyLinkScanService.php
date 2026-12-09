@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\LegacyCategory;
+use App\Models\LegacyGallery;
 use App\Models\LegacyLink;
 use App\Models\LegacyLinkUsage;
+use App\Models\LegacyNews;
 use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Support\LegacyWebshop;
@@ -117,10 +119,10 @@ class LegacyLinkScanService
         $found = [];
 
         LegacyProduct::query()
-            ->select(['id', 'short_description', 'long_description'])
+            ->select(['id', 'legacy_id', 'short_description', 'long_description', 'attachments'])
             ->chunkById(500, function (Collection $products) use (&$found): void {
                 foreach ($products as $product) {
-                    $this->collect($found, LegacyLinkUsage::SOURCE_PRODUCT, $product->id, [$product->short_description, $product->long_description]);
+                    $this->collect($found, LegacyLinkUsage::SOURCE_PRODUCT, $product->id, [$product->short_description, $product->long_description, $product->attachmentsHtml()]);
                 }
             });
 
@@ -135,6 +137,15 @@ class LegacyLinkScanService
 
         foreach (LegacyPage::query()->get(['id', 'content']) as $page) {
             $this->collect($found, LegacyLinkUsage::SOURCE_PAGE, $page->id, [$page->content]);
+        }
+
+        foreach (LegacyNews::query()->get(['id', 'teaser', 'body']) as $news) {
+            $this->collect($found, LegacyLinkUsage::SOURCE_NEWS, $news->id, [$news->teaser, $news->body]);
+        }
+
+        // Картинки галерей тоже как ссылки: так они загружаются в хранилище UNAS вместе с остальными файлами
+        foreach (LegacyGallery::query()->get(['id', 'description', 'images']) as $gallery) {
+            $this->collect($found, LegacyLinkUsage::SOURCE_GALLERY, $gallery->id, [$gallery->description, $gallery->imagesHtml()]);
         }
 
         ksort($found);
@@ -186,12 +197,30 @@ class LegacyLinkScanService
 
         $categories = LegacyCategory::query()->where('depth', '>', 0)->get(['id', 'legacy_id', 'name', 'sef_url', 'unas_id'])->keyBy('legacy_id');
         $pages = LegacyPage::query()->whereNotNull('sef_url')->get(['id', 'title', 'sef_url', 'unas_page_id'])->keyBy('sef_url');
+        $news = LegacyNews::query()->get(['id', 'legacy_id', 'title', 'sef_url', 'unas_content_id']);
+        $newsById = $news->keyBy('legacy_id');
+        $newsBySef = $news->whereNotNull('sef_url')->keyBy('sef_url');
+        $galleries = LegacyGallery::query()->get(['id', 'legacy_id', 'title', 'sef_url', 'unas_page_id'])->keyBy('legacy_id');
 
-        return function (string $type, string $key) use ($productRoutes, $byLegacyId, $bySef, $bySku, $categories, $pages): ?Model {
+        return function (string $type, string $key) use ($productRoutes, $byLegacyId, $bySef, $bySku, $categories, $pages, $newsById, $newsBySef, $galleries): ?Model {
             $path = explode('?', $key, 2)[0];
 
             if ($type === LegacyLink::TYPE_CATEGORY) {
                 return preg_match('~/c/(\d+)$~', $path, $match) ? $categories[(int) $match[1]] ?? null : null;
+            }
+
+            // /hir/{id}/{slug}; список /hirek — без цели (ведёт на страницу «Hírek», см. LegacyLink::autoUrl)
+            if ($type === LegacyLink::TYPE_NEWS) {
+                if (preg_match('~^/hir/(\d+)(?:/([^/]+))?$~i', $path, $match)) {
+                    return $newsById[(int) $match[1]] ?? (isset($match[2]) ? $newsBySef[LegacyWebshop::sefUrl($match[2])] ?? null : null);
+                }
+
+                return null;
+            }
+
+            // /kepgaleria/{id}/{slug}; список /kepgaleria — без цели (страница «Képgaléria», см. LegacyLink::autoUrl)
+            if ($type === LegacyLink::TYPE_GALLERY) {
+                return preg_match('~^/kepgaleria/(\d+)(?:/|$)~i', $path, $match) ? $galleries[(int) $match[1]] ?? null : null;
             }
 
             if ($type === LegacyLink::TYPE_PAGE) {

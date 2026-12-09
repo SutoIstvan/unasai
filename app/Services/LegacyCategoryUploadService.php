@@ -57,7 +57,7 @@ class LegacyCategoryUploadService
     public function texts(LegacyCategory $category, bool $rewriteLinks = true): array
     {
         return $rewriteLinks
-            ? ['Top' => $this->links->rewrite($category->short_description), 'Bottom' => $this->links->rewrite($category->description)]
+            ? ['Top' => $this->links->prepare($category->short_description), 'Bottom' => $this->links->prepare($category->description)]
             : ['Top' => $category->short_description, 'Bottom' => $category->description];
     }
 

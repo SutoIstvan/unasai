@@ -534,6 +534,46 @@ class UnasApiClient
     }
 
     /**
+     * Все страницы (пункты меню) магазина с ID привязанных тартальми блоков.
+     *
+     * @return array<int, array{id: int, name: string, type: string, sef_url: ?string, content_ids: array<int, int>}>
+     */
+    public function listPages(): array
+    {
+        $xml = $this->buildDocument('Params', fn () => null);
+        $response = $this->parseResponse($this->post('getPage', $xml, true), 'getPage');
+        $this->throwIfResponseHasError($response, 'getPage');
+        $pages = [];
+
+        foreach ($response->Page ?? [] as $page) {
+            $id = filter_var((string) ($page->Id ?? ''), FILTER_VALIDATE_INT);
+
+            if ($id === false || $id < 1) {
+                continue;
+            }
+
+            $contentIds = [];
+
+            foreach ($page->Contents->Content ?? [] as $content) {
+                if (($contentId = filter_var((string) ($content->Id ?? ''), FILTER_VALIDATE_INT)) !== false && $contentId > 0) {
+                    $contentIds[] = $contentId;
+                }
+            }
+
+            $sef = trim((string) ($page->SefUrl ?? ''));
+            $pages[] = [
+                'id' => $id,
+                'name' => trim((string) ($page->Name ?? '')),
+                'type' => trim((string) ($page->Type ?? '')) ?: 'normal',
+                'sef_url' => $sef === '' ? null : $sef,
+                'content_ids' => $contentIds,
+            ];
+        }
+
+        return $pages;
+    }
+
+    /**
      * Все параметры товаров магазина: имя => ID.
      *
      * @return array<string, int>
@@ -933,20 +973,24 @@ class UnasApiClient
         $folder = trim($folder, '/');
 
         // Если папка уже есть, UNAS отвечает HTTP 400 "Folder already exists!" и не обрабатывает остальные элементы
-        // запроса — тогда повторяем без create_folder
+        // запроса — тогда повторяем без create_folder. Известные папки храним в кэше (по магазину), иначе каждая
+        // задача тратила бы лишний setStorage из лимита 30/час.
+        $folderKey = 'unas-storage-folder:'.md5((string) config('services.unas.api_key')).':'.$folder;
+        $known = $folder === '' || isset($this->existingStorageFolders[$folder]) || Cache::has($folderKey);
+
         try {
-            $results = $this->sendStorageFiles($folder, $files, $folder !== '' && ! isset($this->existingStorageFolders[$folder]));
+            $results = $this->sendStorageFiles($folder, $files, ! $known);
         } catch (UnasApiException $exception) {
             if (! str_contains($exception->getMessage(), 'already exists')) {
                 throw $exception;
             }
 
-            $this->existingStorageFolders[$folder] = true;
             $results = $this->sendStorageFiles($folder, $files, false);
         }
 
         if ($folder !== '') {
             $this->existingStorageFolders[$folder] = true;
+            Cache::forever($folderKey, true);
         }
 
         return $results;

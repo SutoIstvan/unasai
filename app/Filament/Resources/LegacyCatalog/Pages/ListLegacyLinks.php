@@ -6,7 +6,9 @@ use App\Filament\Resources\LegacyCatalog\LegacyLinkResource;
 use App\Models\LegacyLink;
 use App\Services\LegacyFileUploadService;
 use App\Services\LegacyLinkScanService;
+use App\Services\LegacyRedirectExportService;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Throwable;
@@ -93,6 +95,36 @@ class ListLegacyLinks extends ListRecords
                 ->requiresConfirmation()
                 ->modalDescription('Minden feltöltött termék és kategória leírását újraszámolja a linktábla alapján, és csak azokat küldi el a UNAS-ba, amelyek megváltoztak (terméknél csak a leírást).')
                 ->action(fn () => LegacyLinkResource::syncDescriptions()),
+            Action::make('export_redirects')
+                ->label('301 átirányítások (CSV)')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->color('gray')
+                ->modalHeading('301 átirányítások letöltése')
+                ->modalDescription('Régi florapack.hu címek → új UNAS címek (termékek, kategóriák, oldalak, hírek, galériák, gyártók, valamint a „Kézi cél” beállítások). Importálás: UNAS admin → Marketing → Keresőoptimalizálás → URL kezelés → Átirányítás → Feltölt. A domain átállítása előtt töltsd le újra, hogy a legfrissebb beállítások kerüljenek bele.')
+                ->modalSubmitActionLabel('Letöltés')
+                ->schema([
+                    Toggle::make('full_url')
+                        ->label('Régi cím teljes URL-ként (https://www.florapack.hu/…)')
+                        ->helperText('Ha a UNAS a relatív címet (/termek/…) nem fogadja el.'),
+                    Toggle::make('with_files')
+                        ->label('Fájlok is (régi /files/… → shop.unas.hu tárhely)')
+                        ->helperText('Külső domainre mutató cél — csak ha a UNAS engedi.'),
+                ])
+                ->action(function (array $data, LegacyRedirectExportService $service) {
+                    $rows = $service->rows($service->routes(), (bool) ($data['with_files'] ?? false), ($data['full_url'] ?? false) ? 'https://www.florapack.hu' : null);
+
+                    return response()->streamDownload(function () use ($rows): void {
+                        $out = fopen('php://output', 'w');
+                        fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM для Excel
+                        fputcsv($out, ['Régi URL', 'Új URL', 'Típus'], ';', '"', '');
+
+                        foreach ($rows as $row) {
+                            fputcsv($out, [$row['old'], $row['new'], $row['type']], ';', '"', '');
+                        }
+
+                        fclose($out);
+                    }, 'florapack-301-atiranyitasok.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+                }),
         ];
     }
 }

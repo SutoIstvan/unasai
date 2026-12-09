@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Throwable;
@@ -33,6 +34,14 @@ class LegacyFileUploadService
         '/files/products/images/original/' => 'termek-kepek',
     ];
 
+    /**
+     * Файлы, которые кладутся в корень хранилища (с префиксом в имени): блок «Képgaléria» в UNAS
+     * принимает только картинки из корня, на файлы из папок отвечает «Invalid GalleryImage».
+     */
+    private const ROOT_PREFIXES = [
+        '/files/galleries/images/original/' => 'galeria-',
+    ];
+
     /** База URL хранилища UNAS ('' — ещё неизвестна, null — не определяли). */
     private ?string $storageBaseUrl = null;
 
@@ -48,6 +57,14 @@ class LegacyFileUploadService
     public static function query(): Builder
     {
         return LegacyLink::query()->where('type', LegacyLink::TYPE_FILE);
+    }
+
+    /** Папка хранилища по пути файла ("" — корень). */
+    private static function folderOf(string $path): string
+    {
+        $folder = dirname($path);
+
+        return $folder === '.' ? '' : $folder;
     }
 
     /**
@@ -82,6 +99,15 @@ class LegacyFileUploadService
             if (str_starts_with($path, $prefix)) {
                 $folder = $name;
                 $rest = substr($path, strlen($prefix));
+
+                break;
+            }
+        }
+
+        foreach (self::ROOT_PREFIXES as $prefix => $namePrefix) {
+            if (str_starts_with($path, $prefix)) {
+                $folder = '';
+                $rest = $namePrefix.substr($path, strlen($prefix));
 
                 break;
             }
@@ -169,10 +195,11 @@ class LegacyFileUploadService
 
         foreach ($links as $link) {
             $target = self::storageTarget($link);
-            $path = $target['folder'].'/'.$target['name'];
+            $dir = $target['folder'] === '' ? '' : $target['folder'].'/';
+            $path = $dir.$target['name'];
 
             if (isset($taken[$path]) && $taken[$path] !== $link->id) {
-                $path = $target['folder'].'/'.pathinfo($target['name'], PATHINFO_FILENAME).'-'.$link->id
+                $path = $dir.pathinfo($target['name'], PATHINFO_FILENAME).'-'.$link->id
                     .(($extension = pathinfo($target['name'], PATHINFO_EXTENSION)) === '' ? '' : '.'.$extension);
             }
 
@@ -180,7 +207,7 @@ class LegacyFileUploadService
             $link->forceFill(['file_storage_path' => $path, 'file_status' => LegacyLink::FILE_QUEUED, 'file_error' => null])->save();
         }
 
-        $chunks = $links->groupBy(fn (LegacyLink $link): string => dirname($link->file_storage_path))
+        $chunks = $links->groupBy(fn (LegacyLink $link): string => self::folderOf($link->file_storage_path))
             ->flatMap(fn (Collection $group): array => $this->batches($group->values()));
 
         foreach ($chunks as $chunk) {
@@ -198,7 +225,7 @@ class LegacyFileUploadService
      */
     public function upload(Collection $links): void
     {
-        foreach ($links->groupBy(fn (LegacyLink $link): string => dirname($link->file_storage_path)) as $folder => $group) {
+        foreach ($links->groupBy(fn (LegacyLink $link): string => self::folderOf($link->file_storage_path)) as $folder => $group) {
             $group = $group->values();
             $files = $group->map(fn (LegacyLink $link): array => ['name' => basename($link->file_storage_path), 'url' => self::sourceUrl($link)])->all();
 
@@ -253,12 +280,15 @@ class LegacyFileUploadService
             foreach ($uploaded as $link) {
                 $url = $urls[basename($link->file_storage_path)] ?? null;
 
-                $url === null
-                    ? $this->markError($link, 'Feltöltve, de a getStorage nem adta vissza.')
-                    : $link->forceFill(['file_status' => LegacyLink::FILE_UPLOADED, 'file_unas_url' => $url, 'file_error' => null])->save();
-            }
+                if ($url === null) {
+                    $this->markError($link, 'Feltöltve, de a getStorage nem adta vissza.');
 
-            $this->storageBaseUrl = null; // база теперь известна — следующие пачки обойдутся без getStorage
+                    continue;
+                }
+
+                $link->forceFill(['file_status' => LegacyLink::FILE_UPLOADED, 'file_unas_url' => $url, 'file_error' => null])->save();
+                $this->rememberStorageBaseUrl($url, $link->file_storage_path); // следующие пачки обойдутся без getStorage
+            }
         }
     }
 
@@ -296,20 +326,28 @@ class LegacyFileUploadService
         return $batches;
     }
 
-    /** "https://shop.unas.hu/shop_ordered/{id}/pic/" — по любому уже загруженному файлу; null — ещё неизвестно. */
+    /**
+     * "https://shop.unas.hu/shop_ordered/{id}/pic/" текущего магазина; null — ещё неизвестно.
+     * Берётся из ответа getStorage и хранится по API-ключу: в БД могут быть URL файлов другого (прежнего) магазина.
+     */
     private function storageBaseUrl(): ?string
     {
-        if ($this->storageBaseUrl !== null) {
-            return $this->storageBaseUrl ?: null;
-        }
-
-        $link = self::query()->where('file_status', LegacyLink::FILE_UPLOADED)->whereNotNull('file_storage_path')->first(['file_unas_url', 'file_storage_path']);
-
-        $this->storageBaseUrl = $link !== null && str_ends_with((string) $link->file_unas_url, '/'.$link->file_storage_path)
-            ? substr($link->file_unas_url, 0, -strlen($link->file_storage_path))
-            : '';
+        $this->storageBaseUrl ??= (string) Cache::get(self::storageBaseCacheKey(), '');
 
         return $this->storageBaseUrl ?: null;
+    }
+
+    private function rememberStorageBaseUrl(string $url, string $storagePath): void
+    {
+        if ($this->storageBaseUrl() === null && str_ends_with($url, '/'.$storagePath)) {
+            $this->storageBaseUrl = substr($url, 0, -strlen($storagePath));
+            Cache::forever(self::storageBaseCacheKey(), $this->storageBaseUrl);
+        }
+    }
+
+    public static function storageBaseCacheKey(): string
+    {
+        return 'unas-storage-base-url:'.md5((string) config('services.unas.api_key'));
     }
 
     private function failQueued(string $error): void

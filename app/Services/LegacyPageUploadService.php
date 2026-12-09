@@ -83,7 +83,7 @@ class LegacyPageUploadService
 
     public function content(LegacyPage $page): ?string
     {
-        return $this->links->rewrite($page->content);
+        return $this->links->prepare($page->content);
     }
 
     public function descriptionHash(LegacyPage $page): string

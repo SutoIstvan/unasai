@@ -38,6 +38,7 @@ class LegacyProduct extends Model
         'weight' => 'decimal:3',
         'images' => 'array',
         'params' => 'array',
+        'attachments' => 'array',
         'legacy_created_at' => 'datetime',
         'unas_uploaded_at' => 'datetime',
         'unas_relations_at' => 'datetime',
@@ -65,6 +66,34 @@ class LegacyProduct extends Model
     public function relatedProducts(): BelongsToMany
     {
         return $this->belongsToMany(self::class, 'legacy_product_related', 'legacy_product_id', 'related_product_id');
+    }
+
+    /**
+     * Блок «Csatolmányok» для начала описания: ссылки на прикреплённые документы старого шопа.
+     * Ссылки ведут на старый сайт — LegacyLinkRewriter заменяет их на файлы в хранилище UNAS.
+     * Документы, на которые описание уже ссылается, не дублируются.
+     *
+     * @param  array<string, mixed>  $skip  старые пути (/files/products/files/…) => *, которых нет и на старом сайте
+     */
+    public function attachmentsHtml(array $skip = []): ?string
+    {
+        $description = rawurldecode(html_entity_decode((string) $this->long_description, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $items = '';
+
+        foreach ($this->attachments ?? [] as $file) {
+            $name = trim((string) ($file['name'] ?? ''));
+            $path = "/files/products/files/{$this->legacy_id}/{$name}";
+
+            if ($name === '' || isset($skip[$path]) || str_contains($description, $path)) {
+                continue;
+            }
+
+            $url = 'https://www.florapack.hu/files/products/files/'.$this->legacy_id.'/'.rawurlencode($name);
+            $title = trim((string) ($file['title'] ?? '')) ?: $name;
+            $items .= '<p><a href="'.e($url).'" target="_blank">'.e($title).'</a></p>';
+        }
+
+        return $items === '' ? null : '<p><strong>Csatolmányok</strong></p>'.$items;
     }
 
     public function baseCategory(): ?LegacyCategory

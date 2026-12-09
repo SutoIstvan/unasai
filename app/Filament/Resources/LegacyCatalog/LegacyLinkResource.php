@@ -9,6 +9,8 @@ use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Services\LegacyCategoryUploadService;
 use App\Services\LegacyFileUploadService;
+use App\Services\LegacyGalleryUploadService;
+use App\Services\LegacyNewsUploadService;
 use App\Services\LegacyPageUploadService;
 use App\Services\LegacyProductUploadService;
 use BackedEnum;
@@ -104,13 +106,15 @@ class LegacyLinkResource extends Resource
             ->poll(fn (): ?string => LegacyFileUploadService::query()->where('file_status', LegacyLink::FILE_QUEUED)->exists() ? '5s' : null)
             ->filters([
                 SelectFilter::make('type')->label('Típus')->options(LegacyLink::TYPE_LABELS),
-                SelectFilter::make('status')->label('Állapot')->options(LegacyLink::STATUS_LABELS),
+                SelectFilter::make('status')->label('Állapot')->options(LegacyLink::STATUS_LABELS)->multiple(),
                 SelectFilter::make('source')
                     ->label('Hol szerepel')
                     ->options([
                         LegacyLinkUsage::SOURCE_PRODUCT => 'Termékleírásokban',
                         LegacyLinkUsage::SOURCE_CATEGORY => 'Kategórialeírásokban',
                         LegacyLinkUsage::SOURCE_PAGE => 'Tartalmi oldalakon',
+                        LegacyLinkUsage::SOURCE_NEWS => 'Hírekben',
+                        LegacyLinkUsage::SOURCE_GALLERY => 'Galériákban',
                     ])
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
                         ? $query
@@ -199,6 +203,8 @@ class LegacyLinkResource extends Resource
         $productIds = null;
         $categoryIds = null;
         $pageIds = null;
+        $newsIds = null;
+        $galleryIds = null;
 
         if ($linkIds !== null) {
             $usages = LegacyLinkUsage::query()->whereIn('legacy_link_id', $linkIds)->get(['source_type', 'source_id']);
@@ -206,6 +212,8 @@ class LegacyLinkResource extends Resource
             $productIds = $sources(LegacyLinkUsage::SOURCE_PRODUCT);
             $categoryIds = $sources(LegacyLinkUsage::SOURCE_CATEGORY);
             $pageIds = $sources(LegacyLinkUsage::SOURCE_PAGE);
+            $newsIds = $sources(LegacyLinkUsage::SOURCE_NEWS);
+            $galleryIds = $sources(LegacyLinkUsage::SOURCE_GALLERY);
         }
 
         $products = app(LegacyProductUploadService::class)->dispatch(
@@ -214,8 +222,11 @@ class LegacyLinkResource extends Resource
         );
         $categories = $categoryIds === [] ? ['categories' => 0] : app(LegacyCategoryUploadService::class)->dispatchChangedDescriptions($categoryIds);
         $pages = $pageIds === [] ? ['pages' => 0] : app(LegacyPageUploadService::class)->dispatchChangedDescriptions($pageIds);
+        $news = $newsIds === [] ? ['news' => 0] : app(LegacyNewsUploadService::class)->dispatchChangedDescriptions($newsIds);
 
-        if ($products['products'] === 0 && $categories['categories'] === 0 && $pages['pages'] === 0) {
+        $galleries = $galleryIds === [] ? ['galleries' => 0] : app(LegacyGalleryUploadService::class)->dispatchChangedDescriptions($galleryIds);
+
+        if ($products['products'] === 0 && $categories['categories'] === 0 && $pages['pages'] === 0 && $news['news'] === 0 && $galleries['galleries'] === 0) {
             Notification::make()->title('Nincs változott leírás')->body('A UNAS-ban lévő leírások már az aktuális linkeket tartalmazzák.')->warning()->send();
 
             return;
@@ -223,7 +234,7 @@ class LegacyLinkResource extends Resource
 
         Notification::make()
             ->title('Leírások frissítése elindítva')
-            ->body("{$products['products']} termék ({$products['jobs']} feladat), {$categories['categories']} kategória és {$pages['pages']} oldal a sorban (queue worker szükséges).")
+            ->body("{$products['products']} termék ({$products['jobs']} feladat), {$categories['categories']} kategória, {$pages['pages']} oldal, {$news['news']} hír és {$galleries['galleries']} galéria a sorban (queue worker szükséges).")
             ->success()
             ->send();
     }

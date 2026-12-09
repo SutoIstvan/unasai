@@ -7,6 +7,7 @@ use App\Exceptions\UnasRateLimitException;
 use App\Jobs\UploadLegacyProductsToUnas;
 use App\Models\LegacyCategory;
 use App\Models\LegacyLabel;
+use App\Models\LegacyLink;
 use App\Models\LegacyProduct;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Pool;
@@ -41,6 +42,9 @@ class LegacyProductUploadService
 
     /** @var array<string, int> имя параметра => ID в UNAS (на время задачи) */
     private array $parameterIds = [];
+
+    /** @var array<string, int>|null старые пути прикреплённых документов, которых нет и на старом сайте (404) */
+    private ?array $missingFiles = null;
 
     public function __construct(
         private readonly UnasApiClient $client,
@@ -204,17 +208,27 @@ class LegacyProductUploadService
         }
 
         $urls = array_keys($urls);
+        // Ограничиваем параллельность: сотни одновременных запросов старый сайт частично обрывает
         $responses = Http::pool(fn (Pool $pool): array => array_map(
             fn (string $url) => $pool->as($url)->timeout(60)->connectTimeout(15)->get($url),
             $urls,
-        ));
+        ), max(1, (int) config('services.unas.image_download_concurrency', 8)));
 
         $encoded = [];
 
         foreach ($urls as $url) {
             $response = $responses[$url] ?? null;
 
-            if ($response instanceof Response && $response->successful() && str_starts_with((string) $response->header('Content-Type'), 'image/')) {
+            if (! self::isImage($response)) {
+                // Повторная попытка по одной
+                try {
+                    $response = Http::timeout(60)->connectTimeout(15)->retry(2, 1000, throw: false)->get($url);
+                } catch (\Throwable) {
+                    $response = null;
+                }
+            }
+
+            if (self::isImage($response)) {
                 $encoded[$url] = base64_encode($response->body());
             }
         }
@@ -270,6 +284,13 @@ class LegacyProductUploadService
         unset($payload);
 
         return $problems;
+    }
+
+    private static function isImage(mixed $response): bool
+    {
+        return $response instanceof Response
+            && $response->successful()
+            && str_starts_with((string) $response->header('Content-Type'), 'image/');
     }
 
     /**
@@ -411,7 +432,7 @@ class LegacyProductUploadService
         $long = $this->longDescription($product);
 
         return $rewriteLinks
-            ? ['Short' => $this->links->rewrite($short), 'Long' => $this->links->rewrite($long)]
+            ? ['Short' => $this->links->prepare($short), 'Long' => $this->links->prepare($long)]
             : ['Short' => $short, 'Long' => $long];
     }
 
@@ -443,9 +464,10 @@ class LegacyProductUploadService
     private function changedDescriptionIds(Builder $query): Collection
     {
         $this->links->flush();
+        $this->missingFiles = null;
         $ids = collect();
 
-        $query->select(['id', 'unas_id', 'short_description', 'long_description', 'youtube_link', 'unas_description_hash'])
+        $query->select(['id', 'legacy_id', 'unas_id', 'short_description', 'long_description', 'youtube_link', 'attachments', 'unas_description_hash'])
             ->chunkById(500, function (Collection $products) use ($ids): void {
                 foreach ($products as $product) {
                     $hash = $this->descriptionHash($product);
@@ -604,7 +626,18 @@ class LegacyProductUploadService
 
     private function longDescription(LegacyProduct $product): ?string
     {
-        $html = $product->long_description;
+        // Прикреплённые документы — в начало описания (кроме тех, которых нет и на старом сайте)
+        $this->missingFiles ??= LegacyLink::query()
+            ->where('type', LegacyLink::TYPE_FILE)
+            ->where('file_status', LegacyLink::FILE_NOT_FOUND)
+            ->where('old_url', 'like', '/files/products/files/%')
+            ->pluck('old_url')
+            ->flip()
+            ->all();
+
+        $html = ($attachments = $product->attachmentsHtml($this->missingFiles)) !== null
+            ? $attachments.($product->long_description !== null ? "\n".$product->long_description : '')
+            : $product->long_description;
 
         if ($product->youtube_link && preg_match('~(?:youtu\.be/|v=|embed/)([A-Za-z0-9_-]{11})~', $product->youtube_link, $match)) {
             $html .= "\n".'<p><iframe width="560" height="315" src="https://www.youtube.com/embed/'.$match[1].'" frameborder="0" allowfullscreen></iframe></p>';

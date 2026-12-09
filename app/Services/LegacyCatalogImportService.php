@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\LegacyCategory;
+use App\Models\LegacyGallery;
 use App\Models\LegacyLabel;
 use App\Models\LegacyManufacturer;
+use App\Models\LegacyNews;
 use App\Models\LegacyPage;
 use App\Models\LegacyProduct;
 use App\Support\LegacyWebshop;
@@ -30,7 +32,7 @@ class LegacyCatalogImportService
     /** Поля, которые не приходят из MySQL — их изменение не считается изменением данных. */
     private const UNAS_FIELDS = [
         'unas_id', 'unas_status', 'unas_error', 'unas_uploaded_at', 'unas_images_hash', 'unas_relations_at',
-        'unas_page_id', 'unas_content_id', 'unas_description_hash',
+        'unas_page_id', 'unas_content_id', 'unas_gallery_content_id', 'unas_description_hash',
     ];
 
     private Connection $db;
@@ -47,8 +49,127 @@ class LegacyCatalogImportService
             'categories' => $this->importCategories(),
             'labels' => $this->importLabels(),
             'products' => $this->importProducts(),
+            'attachments' => $this->importProductAttachments(),
             'pages' => $this->importPages(),
+            'news' => $this->importNews(),
+            'galleries' => $this->importGalleries(),
         ];
+    }
+
+    /**
+     * Прикреплённые документы товаров (ci_product_files → /files/products/files/{product_id}/{name}).
+     * Статус выгрузки не сбрасываем: блок «Csatolmányok» попадает в описание, а изменившиеся
+     * описания отправляет «Leírások frissítése a UNAS-ban».
+     *
+     * @return array{products: int, files: int, updated: int}
+     */
+    public function importProductAttachments(): array
+    {
+        $this->db ??= DB::connection('florapack');
+        $files = $this->db->table('ci_product_files')->orderBy('id')->get(['product_id', 'name', 'title'])->groupBy('product_id');
+        $stats = ['products' => 0, 'files' => 0, 'updated' => 0];
+
+        LegacyProduct::query()->select(['id', 'legacy_id', 'attachments'])->chunkById(500, function (Collection $products) use ($files, &$stats): void {
+            foreach ($products as $product) {
+                $attachments = ($files[$product->legacy_id] ?? collect())
+                    ->map(fn (object $file): array => ['name' => trim((string) $file->name), 'title' => LegacyWebshop::clean($file->title)])
+                    ->filter(fn (array $file): bool => $file['name'] !== '')
+                    ->unique('name')
+                    ->values()
+                    ->all();
+
+                if ($attachments !== []) {
+                    $stats['products']++;
+                    $stats['files'] += count($attachments);
+                }
+
+                if (($product->attachments ?? []) !== $attachments) {
+                    $product->forceFill(['attachments' => $attachments === [] ? null : $attachments])->saveQuietly();
+                    $stats['updated']++;
+                }
+            }
+        });
+
+        return $stats;
+    }
+
+    /**
+     * Галереи (ci_galleries) с картинками (ci_gallery_images → ci_files, подписи из ci_files_data).
+     *
+     * @return array<string, int>
+     */
+    private function importGalleries(): array
+    {
+        $stats = $this->emptyStats();
+        $seo = $this->seo('gallery');
+        $images = $this->db->table('ci_gallery_images as gi')
+            ->join('ci_files as f', 'f.id', '=', 'gi.file_id')
+            ->leftJoin('ci_files_data as d', fn ($join) => $join->on('d.file_id', '=', 'f.id')->where('d.language_id', self::LANG))
+            ->orderBy('gi.gallery_id')
+            ->orderBy('f.id')
+            ->get(['gi.gallery_id', 'f.file_path', 'f.file_name', 'd.alt', 'd.title'])
+            ->groupBy('gallery_id');
+
+        foreach ($this->db->table('ci_galleries')->where('language', self::LANG)->orderBy('id')->get() as $row) {
+            $gallerySeo = $seo[$row->id] ?? [];
+
+            $this->upsert(LegacyGallery::class, ['legacy_id' => (int) $row->id], [
+                'title' => trim((string) $row->title),
+                'sef_url' => $this->sefUrl($gallerySeo['url'] ?? null) ?? $this->sefUrl($row->title),
+                // Описание из одной точки и т.п. не переносим
+                'description' => mb_strlen(trim(html_entity_decode(strip_tags((string) $row->description)))) > 3 ? $this->html($row->description) : null,
+                'active' => (bool) $row->active,
+                'images' => collect($images[$row->id] ?? [])
+                    ->map(fn (object $image): array => [
+                        'path' => '/'.trim((string) $image->file_path, '/').'/'.$image->file_name,
+                        'alt' => LegacyWebshop::clean($image->alt),
+                        'title' => LegacyWebshop::clean($image->title),
+                    ])
+                    ->unique('path')
+                    ->values()
+                    ->all(),
+                'meta_title' => $gallerySeo['title'] ?? null,
+                'meta_description' => $gallerySeo['description'] ?? null,
+                'meta_keywords' => $gallerySeo['keywords'] ?? null,
+            ], $stats);
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Новости (ci_news) с SEO-URL (ci_routes) и мета-данными.
+     *
+     * @return array<string, int>
+     */
+    private function importNews(): array
+    {
+        $stats = $this->emptyStats();
+        $seo = $this->seo('news');
+        $timestamp = fn (mixed $value): ?string => match (true) {
+            ! $value => null,
+            is_numeric($value) => date('Y-m-d H:i:s', (int) $value),
+            default => date('Y-m-d H:i:s', strtotime((string) $value) ?: time()),
+        };
+
+        foreach ($this->db->table('ci_news')->where('language', self::LANG)->orderBy('id')->get() as $row) {
+            $newsSeo = $seo[$row->id] ?? [];
+
+            $this->upsert(LegacyNews::class, ['legacy_id' => (int) $row->id], [
+                'title' => trim((string) $row->title),
+                'sef_url' => $this->sefUrl($newsSeo['url'] ?? null) ?? $this->sefUrl($row->title),
+                'teaser' => $this->html($row->teaser),
+                'body' => $this->html($row->body),
+                'published' => (bool) $row->published,
+                'published_at' => $timestamp($row->created),
+                'meta_title' => $newsSeo['title'] ?? null,
+                'meta_description' => $newsSeo['description'] ?? null,
+                'meta_keywords' => $newsSeo['keywords'] ?? null,
+                'legacy_updated_at' => $timestamp($row->updated ?: $row->created),
+            ], $stats);
+        }
+
+        return $stats;
     }
 
     /**
