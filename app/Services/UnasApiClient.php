@@ -741,6 +741,39 @@ class UnasApiClient
     }
 
     /**
+     * setCoupon (деревья XML-тегов, Id = код купона). Результаты в порядке $coupons; у купона Id строковый,
+     * поэтому 'id' в результате всегда null — смотрим только status/error.
+     *
+     * @param  array<int, array<string, mixed>>  $coupons
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setCouponsTree(array $coupons): array
+    {
+        return $this->setTree('setCoupon', 'Coupons', 'Coupon', $coupons, matchBy: 'Id');
+    }
+
+    /**
+     * Купон по коду (getCoupon) как SimpleXML или null.
+     */
+    public function findCoupon(string $code): ?SimpleXMLElement
+    {
+        $xml = $this->buildDocument('Params', function (DOMDocument $document, DOMElement $root) use ($code): void {
+            $this->appendText($document, $root, 'Id', $code);
+        });
+
+        $response = $this->parseResponse($this->post('getCoupon', $xml, true), 'getCoupon');
+        $this->throwIfResponseHasError($response, 'getCoupon');
+
+        foreach ($response->Coupon ?? [] as $coupon) {
+            if (trim((string) $coupon->Id) === $code) {
+                return $coupon;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Удаляет заказы (setOrder Action=delete). Результаты — key => null|текст ошибки.
      *
      * @param  list<string>  $keys

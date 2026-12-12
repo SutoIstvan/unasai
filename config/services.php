@@ -93,6 +93,9 @@ return [
             'getOrder' => 900,
             // Список заказов (до 500 за вызов): у UNAS 30 вызовов/час
             'getOrder:multi' => 25,
+            // Купоны: 30 вызовов/час при любом количестве купонов
+            'setCoupon' => 25,
+            'getCoupon' => 25,
             'setSticker' => 100,
             'getSticker' => 100,
             'getProductParameter' => 100,
