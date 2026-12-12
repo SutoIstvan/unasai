@@ -12,6 +12,9 @@ use SimpleXMLElement;
 
 class UnasApiClient
 {
+    /** С какого размера пачки setCustomer UNAS считает вызов «массовым» (30/час на PREMIUM). */
+    public const SET_CUSTOMER_MULTI_FROM = 100;
+
     private ?string $token = null;
 
     /** @var array<string, true> папки Fájlkezelő, которые точно существуют (create_folder не нужен) */
@@ -402,7 +405,9 @@ class UnasApiClient
             }
         });
 
-        $response = $this->parseResponse($this->post('setCustomer', $xml, true), 'setCustomer');
+        // Проверено 2026-12-11: пачки по 100 UNAS считает по жёсткому лимиту «>100 покупателей» (30 вызовов/час → бан)
+        $multi = count($customers) >= self::SET_CUSTOMER_MULTI_FROM;
+        $response = $this->parseResponse($this->post('setCustomer', $xml, true, multi: $multi), 'setCustomer');
         $this->throwIfResponseHasError($response, 'setCustomer');
 
         $nodes = [];
@@ -641,6 +646,148 @@ class UnasApiClient
     public function setStickersTree(array $stickers): array
     {
         return $this->setTree('setSticker', 'Stickers', 'Sticker', $stickers);
+    }
+
+    /**
+     * Один покупатель по e-mail (getCustomer) — для выборочной сверки.
+     *
+     * @return array{id: int, points: float}|null
+     */
+    public function findCustomerByEmail(string $email): ?array
+    {
+        $xml = $this->buildDocument('Params', function (DOMDocument $document, DOMElement $root) use ($email): void {
+            $this->appendText($document, $root, 'Email', $email);
+        });
+
+        $response = $this->parseResponse($this->post('getCustomer', $xml, true), 'getCustomer');
+        $this->throwIfResponseHasError($response, 'getCustomer');
+        $customer = $response->Customer ?? null;
+
+        if ($customer === null || trim((string) ($customer->Id ?? '')) === '') {
+            return null;
+        }
+
+        return [
+            'id' => (int) $customer->Id,
+            'points' => (float) ($customer->PointsAccount->Balance ?? 0),
+        ];
+    }
+
+    /**
+     * Один заказ по ключу (getOrder; ключ можно без префикса магазина) — для выборочной сверки.
+     *
+     * @return array{key: string, sum: float, items: int, email: string}|null
+     */
+    public function findOrderByKey(string $key): ?array
+    {
+        $xml = $this->buildDocument('Params', function (DOMDocument $document, DOMElement $root) use ($key): void {
+            $this->appendText($document, $root, 'Key', $key);
+        });
+
+        $response = $this->parseResponse($this->post('getOrder', $xml, true), 'getOrder');
+        $this->throwIfResponseHasError($response, 'getOrder');
+        $order = $response->Order ?? null;
+
+        if ($order === null || trim((string) ($order->Key ?? '')) === '') {
+            return null;
+        }
+
+        return [
+            'key' => trim((string) $order->Key),
+            'sum' => (float) ($order->SumPriceGross ?? 0),
+            'items' => count($order->Items->Item ?? []),
+            'email' => mb_strtolower(trim((string) ($order->Customer->Email ?? ''))),
+        ];
+    }
+
+    /**
+     * Страница заказов, изменённых после $modifiedSince (getOrder TimeModStart, до 500 за вызов).
+     * «Массовый» getOrder: у UNAS лимит 30 вызовов/час.
+     *
+     * @return list<array{key: string, email: string, sum: float, date: string, modified: string, legacy_id: ?int}>
+     */
+    public function listOrdersModifiedSince(int $modifiedSince, int $start, int $limit = 500): array
+    {
+        $xml = $this->buildDocument('Params', function (DOMDocument $document, DOMElement $root) use ($modifiedSince, $start, $limit): void {
+            $this->appendText($document, $root, 'TimeModStart', (string) $modifiedSince);
+            $this->appendText($document, $root, 'LimitNum', (string) $limit);
+            $this->appendText($document, $root, 'LimitStart', (string) $start);
+        });
+
+        $response = $this->parseResponse($this->post('getOrder', $xml, true, (int) config('services.unas.storage_timeout', 600), multi: true), 'getOrder');
+        $this->throwIfResponseHasError($response, 'getOrder');
+        $orders = [];
+
+        foreach ($response->Order ?? [] as $order) {
+            $legacyId = null;
+
+            foreach ($order->Comments->Comment ?? [] as $comment) {
+                if (preg_match('~Régi webshop rendelés #(\d+)~u', (string) $comment->Text, $match)) {
+                    $legacyId = (int) $match[1];
+                }
+            }
+
+            $orders[] = [
+                'key' => trim((string) $order->Key),
+                'email' => mb_strtolower(trim((string) ($order->Customer->Email ?? ''))),
+                'sum' => (float) ($order->SumPriceGross ?? 0),
+                'date' => trim((string) $order->Date),
+                'modified' => trim((string) $order->DateMod),
+                'legacy_id' => $legacyId,
+            ];
+        }
+
+        return $orders;
+    }
+
+    /**
+     * Удаляет заказы (setOrder Action=delete). Результаты — key => null|текст ошибки.
+     *
+     * @param  list<string>  $keys
+     * @return array<string, ?string>
+     */
+    public function deleteOrders(array $keys): array
+    {
+        $results = [];
+
+        foreach ($this->setOrders(array_map(fn (string $key): array => ['Action' => 'delete', 'Key' => $key], $keys)) as $index => $result) {
+            $results[$keys[$index]] = $result['status'] === 'ok' ? null : (string) $result['error'];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Скрипты магазина (getScriptTag): Title => Id.
+     *
+     * @return array<string, int>
+     */
+    public function listScriptTags(): array
+    {
+        $xml = $this->buildDocument('Params', fn () => null);
+        $response = $this->parseResponse($this->post('getScriptTag', $xml, true), 'getScriptTag');
+        $this->throwIfResponseHasError($response, 'getScriptTag');
+        $scripts = [];
+
+        foreach ($response->ScriptTag ?? [] as $script) {
+            $title = trim((string) ($script->Title ?? ''));
+            $id = filter_var((string) ($script->Id ?? ''), FILTER_VALIDATE_INT);
+
+            if ($title !== '' && $id !== false && $id > 0) {
+                $scripts[$title] = $id;
+            }
+        }
+
+        return $scripts;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $scripts
+     * @return array<int, array{id: ?int, status: string, error: ?string}>
+     */
+    public function setScriptTagsTree(array $scripts): array
+    {
+        return $this->setTree('setScriptTag', 'ScriptTags', 'ScriptTag', $scripts);
     }
 
     /**
@@ -1092,7 +1239,7 @@ class UnasApiClient
     /**
      * @param  bool  $multi  запрос нескольких записей (у UNAS для get* с несколькими записями отдельный, жёсткий лимит)
      */
-    private function post(string $endpoint, string $body, bool $authenticated, ?int $timeout = null, bool $multi = false): string
+    private function post(string $endpoint, string $body, bool $authenticated, ?int $timeout = null, bool $multi = false, bool $retriedAfterLogin = false): string
     {
         // Токен получаем до резервирования лимита эндпоинта (login учитывается отдельно)
         $token = $authenticated ? $this->token() : null;
@@ -1118,6 +1265,13 @@ class UnasApiClient
             throw new UnasRateLimitException('ban', $banSeconds);
         }
 
+        // Токен истёк (живёт 2 часа; долгие команды и ожидание лимита) — новый login и один повтор
+        if ($authenticated && ! $retriedAfterLogin && ! $response->successful() && preg_match('~expired\s+token|invalid\s+token~i', $response->body())) {
+            $this->forgetToken();
+
+            return $this->post($endpoint, $body, $authenticated, $timeout, $multi, retriedAfterLogin: true);
+        }
+
         if (! $response->successful()) {
             $message = $this->tryExtractErrorMessage($response->body())
                 ?? null;
@@ -1127,6 +1281,17 @@ class UnasApiClient
         }
 
         return $response->body();
+    }
+
+    private function tokenCacheKey(): string
+    {
+        return 'unas-token:'.sha1(trim((string) config('services.unas.api_key')).'|'.config('services.unas.base_url'));
+    }
+
+    private function forgetToken(): void
+    {
+        $this->token = null;
+        Cache::forget($this->tokenCacheKey());
     }
 
     private function token(): string
@@ -1142,7 +1307,7 @@ class UnasApiClient
         }
 
         // Токен UNAS живёт 2 часа — делим его между задачами очереди, чтобы не тратить login-вызовы
-        $cacheKey = 'unas-token:'.sha1($apiKey.'|'.config('services.unas.base_url'));
+        $cacheKey = $this->tokenCacheKey();
         $cached = Cache::get($cacheKey);
 
         if (is_string($cached) && $cached !== '') {

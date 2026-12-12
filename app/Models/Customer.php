@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -21,7 +22,23 @@ class Customer extends Model
         self::UNAS_ERROR => 'Hiba',
     ];
 
+    /**
+     * ci_users.group_id администраторов старого шопа (8 учётных записей). По ТЗ они не переносятся как покупатели:
+     * администраторов UNAS заводят вручную.
+     */
+    public const ADMIN_GROUP_ID = 1;
+
     protected $guarded = ['id'];
+
+    /**
+     * Без администраторов старого шопа: Customer::query()->migratable().
+     *
+     * @param  Builder<Customer>  $query
+     */
+    public function scopeMigratable(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereNull('legacy_group_id')->orWhere('legacy_group_id', '!=', self::ADMIN_GROUP_ID));
+    }
 
     protected $casts = [
         'active' => 'boolean',

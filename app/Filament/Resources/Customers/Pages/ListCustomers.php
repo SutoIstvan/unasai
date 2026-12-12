@@ -33,7 +33,7 @@ class ListCustomers extends ListRecords
 
                     Notification::make()
                         ->title('Vásárlók importálva')
-                        ->body("Sorok: {$result['rows']} (új: {$result['created']}, frissítve: {$result['updated']}, változatlan: {$result['unchanged']}, kihagyva: {$result['skipped']}).")
+                        ->body("Sorok: {$result['rows']} (új: {$result['created']}, frissítve: {$result['updated']}, változatlan: {$result['unchanged']}, kihagyva: {$result['skipped']}, adminisztrátor — nem kerül át: {$result['admins']}).")
                         ->success()
                         ->duration(15000)
                         ->send();
@@ -42,7 +42,7 @@ class ListCustomers extends ListRecords
                 ->label('Összes feltöltése UNAS-ba')
                 ->icon('heroicon-o-cloud-arrow-up')
                 ->requiresConfirmation()
-                ->modalDescription(fn (): string => 'Feltöltésre vár: '.Customer::query()->where(fn ($q) => $q->whereNull('unas_status')->orWhere('unas_status', Customer::UNAS_ERROR))->count().' vásárló (nem feltöltött + hibás). A már feltöltötteket nem küldjük újra.')
+                ->modalDescription(fn (): string => 'Feltöltésre vár: '.Customer::query()->migratable()->where(fn ($q) => $q->whereNull('unas_status')->orWhere('unas_status', Customer::UNAS_ERROR))->count().' vásárló (nem feltöltött + hibás; a régi adminisztrátorok nélkül). A már feltöltötteket nem küldjük újra.')
                 ->action(fn () => CustomerResource::dispatchUpload(
                     Customer::query()->where(fn ($q) => $q->whereNull('unas_status')->orWhere('unas_status', Customer::UNAS_ERROR)),
                 )),

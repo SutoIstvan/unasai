@@ -105,7 +105,7 @@ class LegacyProductUploadService
             }
         }
 
-        $chunks = $ids->chunk(min(100, max(1, (int) config('services.unas.product_batch_size', 100))));
+        $chunks = $ids->chunk(min(99, max(1, (int) config('services.unas.product_batch_size', 50))));
 
         foreach ($chunks as $chunk) {
             UploadLegacyProductsToUnas::dispatch($chunk->values()->all(), $mode);
@@ -349,7 +349,7 @@ class LegacyProductUploadService
 
         foreach ($products as $product) {
             if (($results[$product->id]['status'] ?? null) === 'ok') {
-                $quantities[$product->sku] = (string) max(0, (float) $product->stock);
+                $quantities[$product->sku] = self::stockQuantity($product);
             }
         }
 
@@ -404,7 +404,7 @@ class LegacyProductUploadService
             'Weight' => $product->weight !== null ? (float) $product->weight : null,
             'Point' => $product->reward > 0 ? $product->reward : null,
             'SefUrl' => $product->sef_url,
-            'Statuses' => ['Status' => [['Type' => 'base', 'Value' => $this->status($product)]]],
+            'Statuses' => $this->availabilityNodes($product)['Statuses'],
             'Categories' => ['Category' => $categories],
             'Prices' => $this->prices($product),
             'Description' => $this->descriptions($product) + ['LongIsHtml' => '1'],
@@ -416,9 +416,35 @@ class LegacyProductUploadService
                 'Description' => $product->meta_description,
                 'Keywords' => $product->meta_keywords,
             ],
-            // Учёт склада включён; товар можно купить и при нулевом остатке («megrendelésre», как на старом сайте)
+            'Stocks' => $this->availabilityNodes($product)['Stocks'],
+        ];
+    }
+
+    /**
+     * Статус товара и правило покупки при нулевом остатке — как на старом сайте.
+     * Учёт склада включён; доступный товар можно купить и при нулевом остатке («megrendelésre»).
+     * Нужна загруженная связь stickers (метка «Új» → статус 2).
+     *
+     * @return array{Statuses: array<string, mixed>, Stocks: array<string, mixed>}
+     */
+    public function availabilityNodes(LegacyProduct $product): array
+    {
+        return [
+            'Statuses' => ['Status' => [['Type' => 'base', 'Value' => $this->status($product)]]],
             'Stocks' => ['Status' => ['Active' => '1', 'Empty' => $product->available ? '1' : '0']],
         ];
+    }
+
+    /** Покупается ли товар в UNAS в обычном состоянии (статус 1 или 2). Без учёта метки «Új». */
+    public static function isBuyable(LegacyProduct $product): bool
+    {
+        return $product->published && $product->available && (float) $product->price_gross > 0;
+    }
+
+    /** Остаток для setStock: отрицательный остаток старого шопа отправляем как 0. */
+    public static function stockQuantity(LegacyProduct $product): string
+    {
+        return (string) max(0, (float) $product->stock);
     }
 
     /**

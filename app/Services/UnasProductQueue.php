@@ -11,7 +11,7 @@ class UnasProductQueue
     public function __construct(private readonly UnasRemoteProductIndex $remoteIndex) {}
 
     /**
-     * Ставит товары в очередь пачками по product_batch_size (≤100 — иначе у setProduct лимит 30/час).
+     * Ставит товары в очередь пачками по product_batch_size (<100: пачку из 100 UNAS уже считает «массовой», лимит 30/час).
      *
      * @param  Builder<Product>|array<int, int>  $products
      * @return array{products: int, jobs: int, estimated_minutes: int}
@@ -19,7 +19,7 @@ class UnasProductQueue
     public function dispatch(Builder|array $products): array
     {
         $query = $products instanceof Builder ? $products : Product::query()->whereKey($products);
-        $batchSize = min(100, max(1, (int) config('services.unas.product_batch_size', 100)));
+        $batchSize = min(99, max(1, (int) config('services.unas.product_batch_size', 50)));
 
         $ids = (clone $query)->orderBy('id')->pluck('id');
 

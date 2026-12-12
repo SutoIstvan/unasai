@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -48,5 +49,18 @@ class Order extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class, 'legacy_user_id', 'legacy_id');
+    }
+
+    /**
+     * Заказы, которые ждут отправки в UNAS: не отправленные (или с ошибкой) и не неоформленные.
+     *
+     * @return Builder<Order>
+     */
+    public static function pendingUpload(): Builder
+    {
+        return self::query()
+            ->whereNull('unas_key')
+            ->where('legacy_status', '!=', 'unfinished')
+            ->where(fn (Builder $q) => $q->whereNull('unas_status')->orWhere('unas_status', self::UNAS_ERROR));
     }
 }

@@ -108,6 +108,9 @@ class UnasRateLimiter
             return null;
         }
 
+        // Текст UNAS называет эндпоинт, за который бан («Too much getProduct query, IP is banned till …»)
+        Log::warning('UNAS ban response: '.mb_substr(trim(strip_tags($body)), 0, 300));
+
         // UNAS пишет время в формате MM.DD.YYYY по венгерскому времени
         try {
             $until = CarbonImmutable::createFromFormat(

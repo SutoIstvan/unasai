@@ -20,7 +20,7 @@ class CustomerImportService
     ];
 
     /**
-     * @return array{rows: int, created: int, updated: int, unchanged: int, skipped: int}
+     * @return array{rows: int, created: int, updated: int, unchanged: int, skipped: int, admins: int}
      */
     public function import(): array
     {
@@ -31,7 +31,7 @@ class CustomerImportService
             ->map(fn (string $email): string => mb_strtolower(trim($email)))
             ->flip();
 
-        $stats = ['rows' => 0, 'created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0];
+        $stats = ['rows' => 0, 'created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'admins' => 0];
         $seenEmails = [];
         $orderAddresses = $this->latestOrderAddresses();
 
@@ -44,6 +44,15 @@ class CustomerImportService
                     foreach ($rows as $row) {
                         $stats['rows']++;
                         $email = mb_strtolower(trim((string) $row->email));
+
+                        // Администраторы старого шопа не переносятся (ТЗ). Ранее импортированную, но не отправленную
+                        // запись удаляем; отправленную оставляем — её нужно удалить в UNAS вручную.
+                        if ((int) $row->group_id === Customer::ADMIN_GROUP_ID) {
+                            Customer::query()->where('legacy_id', $row->id)->where(fn ($q) => $q->whereNull('unas_status')->orWhere('unas_status', '!=', Customer::UNAS_UPLOADED))->delete();
+                            $stats['admins']++;
+
+                            continue;
+                        }
 
                         if (! filter_var($email, FILTER_VALIDATE_EMAIL) || isset($seenEmails[$email])) {
                             $stats['skipped']++;

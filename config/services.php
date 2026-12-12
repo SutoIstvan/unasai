@@ -61,8 +61,8 @@ return [
         // Страница-раздел «Képgaléria» в UNAS (создаётся автоматически), под ней — страницы галерей
         'gallery_page_sef' => env('UNAS_GALLERY_PAGE_SEF', 'kepgaleria'),
         'gallery_page_name' => env('UNAS_GALLERY_PAGE_NAME', 'Képgaléria'),
-        'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 100),
-        'customer_batch_size' => env('UNAS_CUSTOMER_BATCH_SIZE', 100),
+        'product_batch_size' => env('UNAS_PRODUCT_BATCH_SIZE', 50),
+        'customer_batch_size' => env('UNAS_CUSTOMER_BATCH_SIZE', 50), // 100 = «массовый» лимит UNAS (30/час)
         'order_batch_size' => env('UNAS_ORDER_BATCH_SIZE', 50),
         // Картинки товаров MySQL-каталога: encoded — скачиваем и шлём base64 (появляются сразу),
         // url — UNAS сам скачивает по ссылке по своему расписанию (с задержкой)
@@ -86,7 +86,13 @@ return [
             'getCategory:multi' => (int) env('UNAS_RATE_MULTI', 10),
             'setCategory' => 900,
             'setCustomer' => 900,
+            'setCustomer:multi' => (int) env('UNAS_RATE_MULTI', 10),
             'setOrder' => 900,
+            // Одиночные запросы выборочной сверки (по e-mail / ключу заказа)
+            'getCustomer' => 900,
+            'getOrder' => 900,
+            // Список заказов (до 500 за вызов): у UNAS 30 вызовов/час
+            'getOrder:multi' => 25,
             'setSticker' => 100,
             'getSticker' => 100,
             'getProductParameter' => 100,

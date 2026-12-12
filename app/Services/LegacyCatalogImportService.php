@@ -29,10 +29,12 @@ class LegacyCatalogImportService
 
     private const LANG = 1;
 
-    /** Поля, которые не приходят из MySQL — их изменение не считается изменением данных. */
+    /** Поля, изменение которых не требует повторной полной отправки в UNAS (служебные и остаток). */
     private const UNAS_FIELDS = [
         'unas_id', 'unas_status', 'unas_error', 'unas_uploaded_at', 'unas_images_hash', 'unas_relations_at',
-        'unas_page_id', 'unas_content_id', 'unas_gallery_content_id', 'unas_description_hash',
+        'unas_page_id', 'unas_content_id', 'unas_gallery_content_id', 'unas_description_hash', 'unas_order_unlocked_at',
+        // Остаток отправляется отдельно — «Készlet szinkron» (LegacyStockSyncService), без полной отправки товара
+        'stock',
     ];
 
     private Connection $db;

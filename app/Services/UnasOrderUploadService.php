@@ -74,7 +74,7 @@ class UnasOrderUploadService
             Order::query()->whereKey($chunk)->update(['unas_status' => Order::UNAS_QUEUED, 'unas_error' => null]);
         }
 
-        $chunks = $ids->chunk(min(100, max(1, (int) config('services.unas.order_batch_size', 50))));
+        $chunks = $ids->chunk(min(99, max(1, (int) config('services.unas.order_batch_size', 50))));
 
         foreach ($chunks as $chunk) {
             UploadOrdersToUnas::dispatch($chunk->values()->all());
@@ -112,11 +112,47 @@ class UnasOrderUploadService
         $total = (float) $order->total_gross;
         $taxNumber = $get('vat_number');
 
-        $comments = [['Type' => 'admin', 'Text' => "Régi webshop rendelés #{$order->legacy_id}"]];
+        // UNAS хранит только один комментарий каждого типа (последний перезаписывает предыдущий),
+        // поэтому номер старого заказа и заметку админа отправляем одним admin-комментарием
+        $adminText = "Régi webshop rendelés #{$order->legacy_id}";
 
         if ($order->admin_note) {
-            $comments[] = ['Type' => 'admin', 'Text' => $order->admin_note];
+            $adminText .= "\n\n{$order->admin_note}";
         }
+
+        if ($note = UnasCustomerUploadService::droppedTaxNumberNote($taxNumber)) {
+            $adminText .= "\n\n{$note}";
+        }
+
+        // Невалидный телефон даёт HTTP 400 «add error» на всю пачку — не отправляем, сохраняем в комментарии
+        $phone = UnasCustomerUploadService::normalizePhone($get('phone'));
+
+        if ($get('phone') !== null && $phone === null) {
+            $adminText .= "\n\nRégi telefonszám (nem érvényes): ".$get('phone');
+        }
+
+        $addresses = [];
+
+        foreach (['billing' => 'Számlázási', 'shipping' => 'Szállítási'] as $prefix => $label) {
+            $zip = LegacyWebshop::zip($data["{$prefix}_zip_code"] ?? null);
+            $street = LegacyWebshop::street($data, $prefix);
+            $addresses[$prefix] = UnasCustomerUploadService::addressNode(
+                $get("{$prefix}_name") ?? $order->name, $zip, $get("{$prefix}_settlement"), $street, $get("{$prefix}_country"),
+            );
+            $raw = implode(', ', array_filter([$zip, $get("{$prefix}_settlement"), $street, $get("{$prefix}_country")]));
+
+            if ($addresses[$prefix] === [] && $raw !== '') {
+                $adminText .= "\n\nRégi {$label} cím (hiányos/érvénytelen): {$raw}";
+            }
+        }
+
+        // UNAS отклоняет заказ с одним адресом без другого — берём второй (как у покупателей)
+        if ($addresses['billing'] === [] xor $addresses['shipping'] === []) {
+            $addresses['billing'] = $addresses['billing'] ?: ['Name' => $get('billing_name') ?? $order->name] + $addresses['shipping'];
+            $addresses['shipping'] = $addresses['shipping'] ?: ['Name' => $get('shipping_name') ?? $order->name] + $addresses['billing'];
+        }
+
+        $comments = [['Type' => 'admin', 'Text' => $adminText]];
 
         if ($order->user_note) {
             $comments[] = ['Type' => 'customer', 'Text' => $order->user_note];
@@ -138,23 +174,11 @@ class UnasOrderUploadService
                 'Email' => $order->email,
                 'Contact' => [
                     'Name' => $order->name,
-                    'Phone' => $get('phone'),
+                    'Phone' => $phone,
                 ],
                 'Addresses' => [
-                    'Invoice' => UnasCustomerUploadService::withTax(UnasCustomerUploadService::addressNode(
-                        $get('billing_name') ?? $order->name,
-                        LegacyWebshop::zip($data['billing_zip_code'] ?? null),
-                        $get('billing_settlement'),
-                        LegacyWebshop::street($data, 'billing'),
-                        $get('billing_country'),
-                    ), $taxNumber),
-                    'Shipping' => UnasCustomerUploadService::addressNode(
-                        $get('shipping_name') ?? $order->name,
-                        LegacyWebshop::zip($data['shipping_zip_code'] ?? null),
-                        $get('shipping_settlement'),
-                        LegacyWebshop::street($data, 'shipping'),
-                        $get('shipping_country'),
-                    ),
+                    'Invoice' => UnasCustomerUploadService::withTax(array_filter($addresses['billing'], fn (?string $value): bool => $value !== null && $value !== ''), $taxNumber),
+                    'Shipping' => array_filter($addresses['shipping'], fn (?string $value): bool => $value !== null && $value !== ''),
                 ],
             ],
             'Payment' => $payment === null ? null : $payment + array_filter([
