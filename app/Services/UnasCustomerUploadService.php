@@ -6,8 +6,11 @@ use App\Exceptions\UnasApiException;
 use App\Exceptions\UnasRateLimitException;
 use App\Jobs\UploadCustomersToUnas;
 use App\Models\Customer;
+use App\Models\Order;
 use App\Support\LegacyWebshop;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -24,6 +27,9 @@ class UnasCustomerUploadService
     public const DROP_BILLING_ADDRESS = 'billing';
 
     public const DROP_SHIPPING_ADDRESS = 'shipping';
+
+    /** @var array<string, ?string> e-mail => дата самого раннего заказа (кэш, см. registrationDate) */
+    private array $firstOrderAt = [];
 
     public function __construct(private readonly UnasApiClient $client) {}
 
@@ -91,6 +97,7 @@ class UnasCustomerUploadService
         $actions = $customers->mapWithKeys(fn (Customer $customer): array => [
             $customer->id => $customer->unas_id || isset($modifyByEmail[$customer->id]) ? 'modify' : 'add',
         ])->all();
+        $this->prefetchFirstOrders($customers);
         $payload = $customers->map(fn (Customer $customer): array => $this->payload($customer, $actions[$customer->id], $drop[$customer->id] ?? []))->all();
 
         $results = [];
@@ -270,11 +277,54 @@ class UnasCustomerUploadService
         }
 
         // Дату регистрации UNAS принимает только при создании
-        if ($action === 'add' && $customer->registered_at !== null) {
-            $node['Dates'] = ['Registration' => $customer->registered_at->format('Y.m.d H:i:s')];
+        if ($action === 'add' && ($registration = $this->registrationDate($customer)) !== null) {
+            $node['Dates'] = ['Registration' => $registration->format('Y.m.d H:i:s')];
         }
 
         return $node;
+    }
+
+    /**
+     * Дата регистрации для UNAS: не позже первого заказа с этим e-mail (минус 1 секунда).
+     *
+     * Кабинет UNAS (shop_order_track.php) показывает только заказы, оформленные не раньше регистрации,
+     * а в старом шопе аккаунт создавался при оформлении — на несколько секунд ПОСЛЕ заказа.
+     * С исходной датой первый заказ (у некоторых — вся история) в кабинете не виден.
+     */
+    public function registrationDate(Customer $customer): ?CarbonInterface
+    {
+        $this->prefetchFirstOrders(collect([$customer]));
+        $firstOrderAt = $this->firstOrderAt[$customer->email] ?? null;
+        $beforeFirstOrder = $firstOrderAt === null ? null : Carbon::parse($firstOrderAt)->subSecond();
+
+        if ($customer->registered_at === null || $beforeFirstOrder === null) {
+            return $customer->registered_at ?? $beforeFirstOrder;
+        }
+
+        return $customer->registered_at->lt($beforeFirstOrder) ? $customer->registered_at : $beforeFirstOrder;
+    }
+
+    /**
+     * Самый ранний заказ по e-mail — одним запросом на пачку.
+     *
+     * @param  Collection<int, Customer>  $customers
+     */
+    private function prefetchFirstOrders(Collection $customers): void
+    {
+        $emails = $customers->pluck('email')->filter()
+            ->reject(fn (string $email): bool => array_key_exists($email, $this->firstOrderAt))
+            ->unique()->values();
+
+        if ($emails->isEmpty()) {
+            return;
+        }
+
+        $found = Order::query()->whereIn('email', $emails)->groupBy('email')
+            ->selectRaw('email, min(ordered_at) as first_at')->pluck('first_at', 'email');
+
+        foreach ($emails as $email) {
+            $this->firstOrderAt[$email] = $found[$email] ?? null;
+        }
     }
 
     /**

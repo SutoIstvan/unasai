@@ -252,3 +252,27 @@ test('a phone or address UNAS rejects is dropped for that customer and kept in t
         ->and($retry)->toContain('Régi telefonszám (nem érvényes): 0620377')
         ->and($b->fresh()->only(['unas_status', 'unas_id']))->toBe(['unas_status' => Customer::UNAS_UPLOADED, 'unas_id' => 12]);
 });
+
+test('registration sent on add is never later than the first order (the UNAS account page hides older orders)', function () {
+    $service = app(UnasCustomerUploadService::class);
+    $order = fn (int $legacyId, string $email, string $at) => App\Models\Order::query()->forceCreate([
+        'legacy_id' => $legacyId, 'legacy_status' => 'closed', 'email' => $email, 'name' => 'Teszt Elek',
+        'ordered_at' => $at, 'total_gross' => 1000, 'items' => [], 'customer_data' => [],
+    ]);
+
+    // Старый шоп: аккаунт создан при оформлении — на 2 минуты позже заказа
+    $late = recoveryCustomer(1, 'late@example.com', ['registered_at' => '2021-05-04 10:22:00']);
+    $order(1, 'late@example.com', '2021-05-04 10:20:00');
+    $order(2, 'late@example.com', '2022-01-01 08:00:00');
+    // Зарегистрирован раньше первого заказа — дата не меняется
+    $early = recoveryCustomer(2, 'early@example.com', ['registered_at' => '2020-01-01 00:00:00']);
+    $order(3, 'early@example.com', '2021-01-01 00:00:00');
+    // Без заказов — исходная дата
+    $none = recoveryCustomer(3, 'none@example.com', ['registered_at' => '2019-03-03 03:03:03']);
+
+    expect($service->payload($late, 'add')['Dates'])->toBe(['Registration' => '2021.05.04 10:19:59'])
+        ->and($service->payload($early, 'add')['Dates'])->toBe(['Registration' => '2020.01.01 00:00:00'])
+        ->and($service->payload($none, 'add')['Dates'])->toBe(['Registration' => '2019.03.03 03:03:03'])
+        // modify дату регистрации не отправляет (UNAS её всё равно не меняет)
+        ->and($service->payload($late->forceFill(['unas_id' => 5]), 'modify'))->not->toHaveKey('Dates');
+});
